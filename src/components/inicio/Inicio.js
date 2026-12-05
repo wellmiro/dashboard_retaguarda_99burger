@@ -40,20 +40,51 @@ function Inicio() {
           getPedidos(),
         ]);
 
-        // Define os dados da empresa (nome, rua, logo) para o Header ler
         if (resEmpresa && resEmpresa.data) {
           setUsuario(resEmpresa.data);
 
-          // 🟢 Captura os horários reais do estabelecimento vindos do banco de dados
-          if (resEmpresa.data.horario_abertura) {
-            const aberturaFormatada = resEmpresa.data.horario_abertura.substring(0, 5); // ex: "18:00"
-            setHoraAbertura(aberturaFormatada);
+          let abertura = resEmpresa.data.horario_abertura;
+          let fechamento = resEmpresa.data.horario_fechamento;
+
+          // Se vier a grade semanal da nova tabela estabelecimento_horario, usa o turno atual
+          const semana = resEmpresa.data.horarios_semana;
+          if (Array.isArray(semana) && semana.length > 0) {
+            const agora = new Date();
+            const diaHoje = agora.getDay(); // 0=Dom ... 6=Sab
+            const diaOntem = (diaHoje + 6) % 7;
+            const minAtual = agora.getHours() * 60 + agora.getMinutes();
+
+            const turnoOntem = semana.find((d) => Number(d.dia_semana) === diaOntem && !d.fechado);
+            const turnoHoje = semana.find((d) => Number(d.dia_semana) === diaHoje);
+
+            // Verifica se ainda estamos na madrugada do turno que abriu ontem (ex: Sab 18:30 -> Dom 01:00)
+            let emTurnoOntem = false;
+            if (turnoOntem && turnoOntem.horario_abertura && turnoOntem.horario_fechamento) {
+              const [hA, mA] = turnoOntem.horario_abertura.split(":").map(Number);
+              const [hF, mF] = turnoOntem.horario_fechamento.split(":").map(Number);
+              const minA = hA * 60 + mA;
+              const minF = hF * 60 + mF;
+              if (minF <= minA && minAtual <= minF) {
+                abertura = turnoOntem.horario_abertura;
+                fechamento = turnoOntem.horario_fechamento;
+                emTurnoOntem = true;
+              }
+            }
+
+            if (!emTurnoOntem && turnoHoje && !turnoHoje.fechado) {
+              abertura = turnoHoje.horario_abertura;
+              fechamento = turnoHoje.horario_fechamento;
+            }
           }
-          if (resEmpresa.data.horario_fechamento) {
-            const fechamentoFormatada = resEmpresa.data.horario_fechamento.substring(0, 5); // ex: "02:00"
-            setHoraFechamento(fechamentoFormatada);
+
+          if (abertura) {
+            setHoraAbertura(abertura.substring(0, 5));
+          }
+          if (fechamento) {
+            setHoraFechamento(fechamento.substring(0, 5));
           }
         }
+
 
         const lista = Array.isArray(resPedidos.data)
           ? resPedidos.data

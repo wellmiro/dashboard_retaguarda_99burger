@@ -73,4 +73,12 @@ export const deleteFichaTecnicaItem = (idFicha) => api.delete(`/produtos/ficha/$
 // --- INSUMOS (ADICIONADO) ---
 export const getInsumos = () => api.get("/insumos");
 
+// --- HORÁRIOS DA SEMANA DO ESTABELECIMENTO ---
+export const getHorariosEstabelecimento = () => api.get("/dashboard/estabelecimento");
+export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/estabelecimento/horarios", { horarios });
+
+// --- REPASSE AO MOTOBOY (BAIXA MANUAL) ---
+export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
+export const marcarRepassePago = (id) => api.post(`/motoboys/repasses/${id}/marcar-pago`);
+
 export default api;
