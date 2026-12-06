@@ -245,4 +245,125 @@
   color: var(--mb-blue);
 }
 
+/* ---------- Entregas & Mapa (correção de altura do mapa, abas e cabeçalho mobile) ---------- */
+@media (max-width: 768px) {
+  .mb-page {
+    padding-top: 72px !important;
+  }
+}
+
+.mb-banner-rota {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--mb-card);
+  border: 1px solid var(--mb-line);
+  font-size: 0.9rem;
+  color: var(--mb-txt);
+}
+
+.mb-banner-rota > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mb-banner-rota svg {
+  color: var(--mb-em-fraco);
+}
+
+.mb-mapa-wrap {
+  position: relative;
+  width: 100%;
+  height: 52vh;
+  min-height: 320px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--mb-line);
+  background: #0f172a;
+}
+
+.mb-mapa {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.mb-mapa-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1000;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(11, 18, 32, 0.88);
+  border: 1px solid var(--mb-line);
+  backdrop-filter: blur(6px);
+}
+
+.mb-mapa-toggle button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mb-mut);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mb-mapa-toggle button.ativo {
+  background: var(--mb-em);
+  color: #03251c;
+}
+
+.mb-abas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mb-abas button {
+  padding: 12px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--mb-line);
+  background: var(--mb-card);
+  color: var(--mb-mut);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.mb-abas button.ativo {
+  background: var(--mb-card-2);
+  border-color: var(--mb-em);
+  color: var(--mb-em-fraco);
+}
+
+.mb-total-aba {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--mb-card);
+  border: 1px solid var(--mb-line);
+  font-size: 0.95rem;
+}
+
+.mb-total-aba b {
+  font-size: 1.15rem;
+  color: var(--mb-em-fraco);
+}
+
 
