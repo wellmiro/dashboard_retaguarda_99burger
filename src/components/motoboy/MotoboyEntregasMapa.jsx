@@ -32,10 +32,68 @@ const hora = (dt) => {
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const linkMaps = (end) =>
-  `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(end)}`;
-const linkWaze = (end) =>
-  `https://waze.com/ul?q=${encodeURIComponent(end)}&navigate=yes`;
+const coordsValidas = (lat, lng) => {
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+  if (Math.abs(la) > 90 || Math.abs(ln) > 180 || (la === 0 && ln === 0)) return null;
+  return { lat: la, lng: ln };
+};
+
+// Extrai lat/lng de pedido.rota. Aceita:
+//   https://www.google.com/maps?q=-23.88,-47.58   (gravado pelo checkout)
+//   ...?ll=lat,lng | ?destination=lat,lng | .../@lat,lng,17z | .../place/lat,lng
+//   '{"lat":-23.5,"lng":-46.6}' | "-23.5,-46.6"
+const coordsDaRota = (rota) => {
+  if (!rota) return null;
+  const str = String(rota).trim();
+  const N = "(-?\\d{1,3}(?:\\.\\d+)?)";
+  const padroes = [
+    new RegExp(`[?&](?:q|query|ll|destination|daddr|center)=${N}(?:%2C|,)\\s*${N}`, "i"),
+    new RegExp(`@${N},${N}`),
+    new RegExp(`/place/${N},${N}`),
+    new RegExp(`^${N}\\s*,\\s*${N}$`),
+  ];
+  for (const re of padroes) {
+    const m = str.match(re);
+    if (m) {
+      const c = coordsValidas(m[1], m[2]);
+      if (c) return c;
+    }
+  }
+  try {
+    const j = JSON.parse(str);
+    if (j && j.lat != null && j.lng != null) return coordsValidas(j.lat, j.lng);
+  } catch (_) { /* não é JSON */ }
+  return null;
+};
+
+// 1º a localização que o servidor já resolveu; 2º as coordenadas do campo rota.
+// Sem coordenadas => null (NÃO se monta link só com o texto do endereço:
+// o Google/Waze escolhem uma rua de mesmo nome em outra cidade).
+const coordsDoPedido = (e) => {
+  const l = e.localizacao;
+  if (l) {
+    const c = coordsValidas(l.lat, l.lng);
+    if (c) return c;
+  }
+  return coordsDaRota(e.rota);
+};
+
+const linkMaps = ({ lat, lng }) =>
+  `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+const linkWaze = ({ lat, lng }) => `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
+
+// Texto de aviso sobre a localização (só para entregas ainda não finalizadas)
+const avisoLocalizacao = (e, coords) => {
+  const l = e.localizacao;
+  if (!coords) {
+    if (l?.tipo === "pendente") return "Localizando o endereço no mapa… toque em Atualizar em alguns segundos.";
+    return l?.aviso || "Sem localização no mapa. Confirme o endereço com o cliente.";
+  }
+  if (l?.tipo === "aproximado") return l.aviso || "Local aproximado. Confirme com o cliente.";
+  return null;
+};
 
 // Rota com todas as paradas no Google Maps (sem origem = posição atual do aparelho).
 // O Google aceita destino + até 9 paradas intermediárias.
@@ -467,7 +525,7 @@ export default function MotoboyEntregasMapa() {
               {semLocalizacao.length === 1
                 ? `O pedido #${semLocalizacao[0].id_pedido} não tem localização no mapa.`
                 : `${semLocalizacao.length} pedidos não têm localização no mapa: ${semLocalizacao.map((s) => `#${s.id_pedido}`).join(", ")}.`}{" "}
-              Use os botões Maps ou Waze do pedido.
+              Confirme o endereço com o cliente pelo WhatsApp.
             </span>
           </div>
         )}
@@ -597,6 +655,8 @@ export default function MotoboyEntregasMapa() {
               const parada = !finalizada ? paradaPorPedido.get(e.id_pedido) : null;
               const eta = !finalizada ? etaPorPedido.get(e.id_pedido) : null;
               const temPin = !finalizada && marcadoresRef.current.has(e.id_pedido);
+              const coords = coordsDoPedido(e);
+              const avisoLoc = finalizada ? null : avisoLocalizacao(e, coords);
               return (
                 <li key={e.id_pedido} className={`mb-entrega ${finalizada ? "fim" : "andamento"}`}>
                   <div className="mb-entrega-topo">
@@ -614,9 +674,7 @@ export default function MotoboyEntregasMapa() {
 
                   <strong className="mb-cliente">{e.nome_cliente || "Cliente"}</strong>
                   {e.endereco_entrega && <p className="mb-endereco">{e.endereco_entrega}</p>}
-                  {!finalizada && !paradaPorPedido.has(e.id_pedido) && (
-                    <p className="mbm-sem-loc">Sem localização no mapa.</p>
-                  )}
+                  {avisoLoc && <p className="mbm-sem-loc">{avisoLoc}</p>}
 
                   <div className="mb-chips">
                     <span className="mb-chip taxa">Taxa {brl(e.vl_entrega)}</span>
@@ -631,12 +689,12 @@ export default function MotoboyEntregasMapa() {
                         <FaMapMarkerAlt /> Ver no mapa
                       </button>
                     )}
-                    {e.endereco_entrega && (
+                    {coords && (
                       <>
-                        <a className="mb-acao" href={linkMaps(e.endereco_entrega)} target="_blank" rel="noopener noreferrer">
+                        <a className="mb-acao" href={linkMaps(coords)} target="_blank" rel="noopener noreferrer">
                           <FaMapMarkerAlt /> Maps
                         </a>
-                        <a className="mb-acao waze" href={linkWaze(e.endereco_entrega)} target="_blank" rel="noopener noreferrer">
+                        <a className="mb-acao waze" href={linkWaze(coords)} target="_blank" rel="noopener noreferrer">
                           <FaWaze /> Waze
                         </a>
                       </>
