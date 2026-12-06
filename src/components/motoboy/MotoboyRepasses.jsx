@@ -192,7 +192,7 @@ export default function MotoboyEntregasMapa() {
         map.fitBounds(bounds.pad(0.15));
       }
     }
-  }, [rota, entregas, modoMapa]);
+  }, [rota, entregas, modoMapa, carregando]);
 
   useEffect(() => () => {
     if (mapRef.current) {
