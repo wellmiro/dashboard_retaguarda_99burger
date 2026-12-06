@@ -205,3 +205,8 @@
   transform: translateY(-6px) !important;
   box-shadow: 0 20px 45px rgba(0,0,0,0.25) !important;
 }
+
+/* Card de taxa de entrega abre a tela de pagamento do motoboy */
+.cards-row .card.card-clicavel {
+  cursor: pointer;
+}

@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { getPedidos } from "../../../api/Pedidos";
 
 import "./Styles.css";
 
 function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechamento, setHoraFechamento }) {
+  const navigate = useNavigate();
   const [pedidosDoDia, setPedidosDoDia] = useState(0);
   const [faturamentoDoDia, setFaturamentoDoDia] = useState(0);
   const [taxaEntrega, setTaxaEntrega] = useState(0);
@@ -178,14 +180,23 @@ function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechament
           </div>
         </div>
 
-        <div className="card bg-warning text-dark">
+        <div
+          className="card bg-warning text-dark card-clicavel"
+          role="button"
+          tabIndex={0}
+          title="Clique para pagar o motoboy"
+          onClick={() => navigate("/pagar-motoboy")}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") navigate("/pagar-motoboy");
+          }}
+        >
           <div className="card-left">
             <div className="card-icon">🚚</div>
             <div className="card-info">
               <span className="card-value">
                 R$ {(taxaEntrega || 0).toFixed(2)}
               </span>
-              <span className="card-label">Taxa de entrega</span>
+              <span className="card-label">Taxa de entrega · pagar motoboy</span>
             </div>
           </div>
         </div>

@@ -80,5 +80,6 @@ export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/e
 // --- REPASSE AO MOTOBOY (BAIXA MANUAL) ---
 export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
 export const marcarRepassePago = (id) => api.post(`/motoboys/repasses/${id}/marcar-pago`);
+export const getRepassesPagos = () => api.get("/motoboys/repasses-pagos");
 
 export default api;
