@@ -144,32 +144,72 @@
   gap: 10px;
 }
 
-.pm-tabela-wrap {
-  overflow-x: auto;
+.pm-card {
+  min-width: 0;
 }
 
-.pm-tabela {
+.pm-tabela-wrap {
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Seletores com .pagar-motoboy para vencer CSS global de tabela do dashboard
+   (table-layout: fixed / display: block nas células causavam as colunas encavaladas) */
+.pagar-motoboy .pm-tabela {
+  display: table;
+  width: 100%;
+  min-width: 680px;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 0.85rem;
 }
 
-.pm-tabela th {
+.pagar-motoboy .pm-tabela thead { display: table-header-group; }
+.pagar-motoboy .pm-tabela tbody { display: table-row-group; }
+.pagar-motoboy .pm-tabela tr { display: table-row; }
+
+.pagar-motoboy .pm-tabela th,
+.pagar-motoboy .pm-tabela td {
+  display: table-cell;
+  width: auto;
+  padding: 10px 12px;
   text-align: left;
-  padding: 10px 8px;
+  white-space: nowrap;
+}
+
+.pagar-motoboy .pm-tabela th {
   color: #6b7280;
   font-weight: 700;
   border-bottom: 2px solid #e5e7eb;
-  white-space: nowrap;
 }
 
-.pm-tabela td {
-  padding: 10px 8px;
+.pagar-motoboy .pm-tabela td {
   border-bottom: 1px solid #f0f0f0;
-  white-space: nowrap;
+}
+
+.pm-btn-gerar {
+  align-self: flex-start;
+}
+
+.pm-aviso {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #b45309;
+}
+
+@media (max-width: 768px) {
+  /* abre espaço para o botão de menu (hambúrguer) que fica por cima do título */
+  .pm-titulo {
+    padding-left: 48px;
+  }
 }
 
 @media (max-width: 600px) {
+  .pm-btn-gerar {
+    align-self: stretch;
+  }
   .pm-acoes {
     flex-direction: column-reverse;
   }

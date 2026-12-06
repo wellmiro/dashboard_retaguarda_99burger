@@ -81,5 +81,7 @@ export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/e
 export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
 export const marcarRepassePago = (id) => api.post(`/motoboys/repasses/${id}/marcar-pago`);
 export const getRepassesPagos = () => api.get("/motoboys/repasses-pagos");
+// Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário)
+export const processarRepassesAgora = () => api.post("/motoboys/processar-repasses", {});
 
 export default api;

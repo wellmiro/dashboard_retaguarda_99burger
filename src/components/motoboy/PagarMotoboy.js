@@ -5,6 +5,7 @@ import {
   getRepassesPendentes,
   getRepassesPagos,
   marcarRepassePago,
+  processarRepassesAgora,
 } from "../../api/Api";
 import "./PagarMotoboy.css";
 
@@ -36,6 +37,8 @@ function PagarMotoboy() {
   const [salvando, setSalvando] = useState(false);
   const [copiado, setCopiado] = useState(false);
   const [verHistorico, setVerHistorico] = useState(false);
+  const [gerando, setGerando] = useState(false);
+  const [aviso, setAviso] = useState("");
 
   const carregar = useCallback(async () => {
     try {
@@ -45,11 +48,14 @@ function PagarMotoboy() {
         getRepassesPendentes(),
         getRepassesPagos().catch(() => ({ data: [] })), // histórico não pode travar o QR
       ]);
-      setPendentes(Array.isArray(resPend.data) ? resPend.data : []);
+      const listaPend = Array.isArray(resPend.data) ? resPend.data : [];
+      setPendentes(listaPend);
       setPagos(Array.isArray(resPagos.data) ? resPagos.data : []);
+      return listaPend;
     } catch (err) {
       console.error("Erro ao carregar repasses:", err);
       setErro(err.response?.data?.error || "Não foi possível carregar os repasses.");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -89,6 +95,24 @@ function PagarMotoboy() {
       alert(err.response?.data?.error || "Não foi possível marcar como pago.");
     } finally {
       setSalvando(false);
+    }
+  };
+
+  const gerarRepasseAgora = async () => {
+    try {
+      setGerando(true);
+      setAviso("");
+      await processarRepassesAgora();
+      const listaPend = await carregar();
+      if (listaPend && listaPend.length > 0) {
+        setVerHistorico(false); // já mostra o QR Code do repasse gerado
+      } else if (listaPend) {
+        setAviso("Nenhum repasse novo para gerar agora. Não há entregas do turno pendentes.");
+      }
+    } catch (err) {
+      setAviso(err.response?.data?.error || "Não foi possível gerar o repasse agora.");
+    } finally {
+      setGerando(false);
     }
   };
 
@@ -189,7 +213,7 @@ function PagarMotoboy() {
         <div className="pm-card">
           <div className="pm-topo-rel">
             <div>
-              <span className="pm-rotulo">Total pago (últimos {pagos.length} repasses)</span>
+              <span className="pm-rotulo">Total pago ({pagos.length === 1 ? "último repasse" : `últimos ${pagos.length} repasses`})</span>
               <strong className="pm-valor">{moeda(totalPago)}</strong>
             </div>
             <div className="pm-acoes-topo">
@@ -203,6 +227,11 @@ function PagarMotoboy() {
               </button>
             </div>
           </div>
+
+          <button className="pm-btn pm-btn-pri pm-btn-gerar" onClick={gerarRepasseAgora} disabled={gerando}>
+            {gerando ? "Gerando..." : "Gerar repasse do turno agora"}
+          </button>
+          {aviso && <p className="pm-aviso">{aviso}</p>}
 
           {pagos.length === 0 ? (
             <p className="msg-vazia">Nenhum pagamento ao motoboy registrado ainda.</p>
