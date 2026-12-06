@@ -1,19 +1,18 @@
-import React, { useEffect, useState, useCallback } from "react";
-import { FaKey, FaCheckCircle, FaClock, FaExclamationTriangle, FaMotorcycle, FaSave } from "react-icons/fa";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FaSyncAlt } from "react-icons/fa";
 import {
-  getDadosMotoboy,
-  salvarChavePixMotoboy,
-  getRepassesMotoboy,
+  getMeuPerfilMotoboy,
+  getMeusRepassesMotoboy,
+  atualizarChavePixMotoboy,
 } from "../../api/Motoboy";
 import "./Motoboy.css";
 
-const moeda = (v) =>
+const brl = (v) =>
   Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const dataBR = (v) => {
   if (!v) return "—";
-  const s = String(v);
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return `${m[3]}/${m[2]}/${m[1]}`;
   const d = new Date(v);
   return isNaN(d) ? "—" : d.toLocaleDateString("pt-BR");
@@ -27,183 +26,197 @@ const dataHoraBR = (v) => {
 
 const STATUS = {
   PAGO: { rotulo: "Pago", classe: "pago" },
-  PENDENTE_PAGAMENTO: { rotulo: "Aguardando pagamento", classe: "pendente" },
-  PROCESSANDO: { rotulo: "Processando", classe: "pendente" },
-  ERRO: { rotulo: "Erro no repasse", classe: "erro" },
+  PENDENTE_PAGAMENTO: { rotulo: "Pendente", classe: "pendente" },
+  PROCESSANDO: { rotulo: "Processando", classe: "processando" },
+  ERRO: { rotulo: "Erro", classe: "erro" },
+  SEM_CHAVE_PIX: { rotulo: "Sem chave Pix", classe: "erro" },
 };
 
 export default function MotoboyRepasses() {
   const [chavePix, setChavePix] = useState("");
-  const [salvandoPix, setSalvandoPix] = useState(false);
-  const [msgPix, setMsgPix] = useState(null);
   const [repasses, setRepasses] = useState([]);
   const [carregando, setCarregando] = useState(true);
-  const [erro, setErro] = useState(null);
+  const [atualizando, setAtualizando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [editando, setEditando] = useState(false);
+  const [rascunho, setRascunho] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
+
+  const mostrarToast = useCallback((tipo, texto) => {
+    clearTimeout(toastTimer.current);
+    setToast({ tipo, texto });
+    toastTimer.current = setTimeout(() => setToast(null), 4500);
+  }, []);
 
   const carregar = useCallback(async () => {
-    setCarregando(true);
-    setErro(null);
+    setAtualizando(true);
     try {
-      const [dados, lista] = await Promise.all([
-        getDadosMotoboy().catch(() => null),
-        getRepassesMotoboy().catch(() => []),
-      ]);
-      if (dados && dados.chave_pix) {
-        setChavePix(dados.chave_pix);
-      }
-      setRepasses(Array.isArray(lista) ? lista : Array.isArray(lista?.repasses) ? lista.repasses : []);
+      const [perfil, lista] = await Promise.all([getMeuPerfilMotoboy(), getMeusRepassesMotoboy()]);
+      setChavePix(perfil.data?.motorista?.chave_pix || "");
+      setRepasses(Array.isArray(lista.data) ? lista.data : []);
+      setErro("");
     } catch (e) {
-      setErro("Não foi possível carregar seus repasses agora.");
+      setErro(e.response?.data?.error || "Não foi possível carregar seus repasses.");
     } finally {
       setCarregando(false);
+      setAtualizando(false);
     }
   }, []);
 
   useEffect(() => {
     carregar();
+    return () => clearTimeout(toastTimer.current);
   }, [carregar]);
 
-  async function handleSalvarPix(e) {
-    e.preventDefault();
-    if (!chavePix.trim()) {
-      setMsgPix({ tipo: "erro", texto: "Informe uma chave Pix válida (CPF, e-mail, celular ou chave aleatória)." });
+  const iniciarEdicao = () => {
+    setRascunho(chavePix);
+    setEditando(true);
+  };
+
+  const salvarChave = async () => {
+    const valor = rascunho.trim();
+    if (!valor) {
+      mostrarToast("erro", "Digite sua chave Pix.");
       return;
     }
-    setSalvandoPix(true);
-    setMsgPix(null);
+    setSalvando(true);
     try {
-      await salvarChavePixMotoboy(chavePix.trim());
-      setMsgPix({ tipo: "ok", texto: "Chave Pix salva com sucesso!" });
-    } catch (err) {
-      setMsgPix({
-        tipo: "erro",
-        texto: err?.response?.data?.error || err?.message || "Erro ao salvar a chave Pix.",
-      });
+      const { data } = await atualizarChavePixMotoboy(valor);
+      setChavePix(data?.chave_pix || valor);
+      setEditando(false);
+      mostrarToast("ok", "Chave Pix salva.");
+    } catch (e) {
+      mostrarToast("erro", e.response?.data?.error || "Não foi possível salvar a chave Pix.");
     } finally {
-      setSalvandoPix(false);
+      setSalvando(false);
     }
+  };
+
+  if (carregando) {
+    return (
+      <div className="mb-page">
+        <div className="mb-loading">Carregando…</div>
+      </div>
+    );
   }
 
-  const totalRecebido = repasses
-    .filter((r) => String(r.status || "").toUpperCase() === "PAGO")
-    .reduce((acc, r) => acc + Number(r.valor_liquido || 0), 0);
+  const somaCentavos = (statuses) =>
+    repasses
+      .filter((r) => statuses.includes(r.status))
+      .reduce((acc, r) => acc + Math.round(Number(r.valor_liquido || 0) * 100), 0) / 100;
 
-  const totalPendente = repasses
-    .filter((r) => ["PENDENTE_PAGAMENTO", "PROCESSANDO"].includes(String(r.status || "").toUpperCase()))
-    .reduce((acc, r) => acc + Number(r.valor_liquido || 0), 0);
+  const totalRecebido = somaCentavos(["PAGO"]);
+  const aguardando = somaCentavos(["PENDENTE_PAGAMENTO", "PROCESSANDO", "SEM_CHAVE_PIX", "ERRO"]);
 
   return (
-    <div className="motoboy-page">
-      <div className="motoboy-header">
-        <div>
-          <h2><FaMotorcycle /> Meus Repasses &amp; Pix</h2>
-          <p>Cadastre sua chave Pix para receber suas taxas de entrega e acompanhe seus pagamentos.</p>
-        </div>
-      </div>
+    <div className="mb-page">
+      <div className="mb-wrap">
+        <h1>Meus repasses e Pix</h1>
+        {erro && <div className="mb-erro-box">{erro}</div>}
 
-      {/* Card da Chave Pix */}
-      <div className="motoboy-card" style={{ marginBottom: 20 }}>
-        <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 0 }}>
-          <FaKey /> Minha Chave Pix
-        </h3>
-        <form onSubmit={handleSalvarPix} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <input
-            type="text"
-            value={chavePix}
-            onChange={(e) => setChavePix(e.target.value)}
-            placeholder="Digite seu CPF, telefone, e-mail ou chave aleatória"
-            style={{
-              flex: "1 1 260px",
-              padding: "10px 12px",
-              borderRadius: 8,
-              border: "1px solid #334155",
-              background: "#0f172a",
-              color: "#f8fafc",
-            }}
-          />
-          <button
-            type="submit"
-            disabled={salvandoPix}
-            className="btn-motoboy-primary"
-            style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", cursor: "pointer" }}
-          >
-            <FaSave /> {salvandoPix ? "Salvando..." : "Salvar Chave Pix"}
+        <section className="mb-card mb-pix">
+          <h2>Chave Pix</h2>
+          <small>É nela que você recebe o fechamento do turno.</small>
+          {editando ? (
+            <div className="mb-pix-form">
+              <input
+                className="mb-input"
+                type="text"
+                inputMode="text"
+                autoFocus
+                value={rascunho}
+                onChange={(e) => setRascunho(e.target.value)}
+                placeholder="CPF, celular, e-mail ou chave aleatória"
+                aria-label="Chave Pix"
+              />
+              <div className="mb-linha-botoes">
+                <button className="mb-btn" onClick={() => setEditando(false)} disabled={salvando}>
+                  Cancelar
+                </button>
+                <button className="mb-btn primario" onClick={salvarChave} disabled={salvando}>
+                  {salvando ? "Salvando…" : "Salvar chave"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className={`mb-pix-valor ${chavePix ? "" : "vazio"}`}>
+                {chavePix || "Nenhuma chave cadastrada"}
+              </div>
+              <div className="mb-linha-botoes">
+                <button className="mb-btn primario" onClick={iniciarEdicao}>
+                  {chavePix ? "Editar chave Pix" : "Cadastrar chave Pix"}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="mb-grid">
+          <div className="mb-card mb-num destaque">
+            <span className="rotulo">Total já recebido</span>
+            <span className="valor">{brl(totalRecebido)}</span>
+            <span className="nota">nos últimos 30 fechamentos</span>
+          </div>
+          <div className="mb-card mb-num andamento">
+            <span className="rotulo">Aguardando pagamento</span>
+            <span className="valor">{brl(aguardando)}</span>
+            <span className="nota">pendente, processando ou com erro</span>
+          </div>
+        </section>
+
+        <div className="mb-secao-topo">
+          <h2>Fechamentos</h2>
+          <button className="mb-btn" onClick={carregar} disabled={atualizando}>
+            <FaSyncAlt /> {atualizando ? "Atualizando…" : "Atualizar"}
           </button>
-        </form>
-        {msgPix && (
-          <p style={{ marginTop: 10, marginBottom: 0, color: msgPix.tipo === "ok" ? "#4ade80" : "#f87171", fontWeight: 600 }}>
-            {msgPix.texto}
-          </p>
-        )}
-      </div>
-
-      {/* Resumo Financeiro */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 20 }}>
-        <div className="motoboy-card">
-          <span style={{ fontSize: 13, opacity: 0.8 }}>Total já recebido</span>
-          <strong style={{ display: "block", fontSize: 22, color: "#4ade80", marginTop: 4 }}>
-            {moeda(totalRecebido)}
-          </strong>
         </div>
-        <div className="motoboy-card">
-          <span style={{ fontSize: 13, opacity: 0.8 }}>Aguardando pagamento</span>
-          <strong style={{ display: "block", fontSize: 22, color: "#facc15", marginTop: 4 }}>
-            {moeda(totalPendente)}
-          </strong>
-        </div>
-      </div>
 
-      {/* Histórico de Repasses */}
-      <div className="motoboy-card">
-        <h3 style={{ marginTop: 0 }}>Histórico de Repasses</h3>
-
-        {carregando ? (
-          <p>Carregando repasses...</p>
-        ) : erro ? (
-          <p style={{ color: "#f87171" }}>{erro}</p>
-        ) : repasses.length === 0 ? (
-          <p style={{ opacity: 0.75 }}>Nenhum repasse registrado até o momento.</p>
+        {repasses.length === 0 ? (
+          <div className="mb-vazio">Nenhum repasse registrado ainda.</div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid #334155", textAlign: "left" }}>
-                  <th style={{ padding: "10px 8px" }}>Turno</th>
-                  <th style={{ padding: "10px 8px" }}>Entregas</th>
-                  <th style={{ padding: "10px 8px" }}>Bruto</th>
-                  <th style={{ padding: "10px 8px" }}>Desconto</th>
-                  <th style={{ padding: "10px 8px" }}>Líquido</th>
-                  <th style={{ padding: "10px 8px" }}>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {repasses.map((r) => {
-                  const stKey = String(r.status || "").toUpperCase();
-                  const st = STATUS[stKey] || { rotulo: r.status || "—", classe: "" };
-                  return (
-                    <tr key={r.id_repasse} style={{ borderBottom: "1px solid #1e293b" }}>
-                      <td style={{ padding: "10px 8px" }}>{dataBR(r.data_turno)}</td>
-                      <td style={{ padding: "10px 8px" }}>{r.qtd_entregas}</td>
-                      <td style={{ padding: "10px 8px" }}>{moeda(r.valor_bruto)}</td>
-                      <td style={{ padding: "10px 8px" }}>{moeda(r.valor_desconto)}</td>
-                      <td style={{ padding: "10px 8px", fontWeight: 700, color: "#4ade80" }}>{moeda(r.valor_liquido)}</td>
-                      <td style={{ padding: "10px 8px" }}>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          {stKey === "PAGO" ? <FaCheckCircle color="#4ade80" /> : stKey === "ERRO" ? <FaExclamationTriangle color="#f87171" /> : <FaClock color="#facc15" />}
-                          {st.rotulo}
-                        </span>
-                        {r.pago_em && (
-                          <div style={{ fontSize: 11, opacity: 0.7 }}>Pago em {dataHoraBR(r.pago_em)}</div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="mb-lista">
+            {repasses.map((r) => {
+              const st = STATUS[r.status] || { rotulo: r.status, classe: "" };
+              return (
+                <div key={r.id_repasse} className="mb-card mb-repasse">
+                  <div className="mb-rep-topo">
+                    <div>
+                      <div className="mb-rep-data">Turno {dataBR(r.data_turno)}</div>
+                      <div className="mb-rep-qtd">{r.qtd_entregas} entrega(s)</div>
+                    </div>
+                    <span className={`mb-status ${st.classe}`}>{st.rotulo}</span>
+                  </div>
+                  <div className="mb-rep-valores">
+                    <div>
+                      <small>Bruto</small>
+                      <strong>{brl(r.valor_bruto)}</strong>
+                    </div>
+                    <div>
+                      <small>Taxa</small>
+                      <strong>- {brl(r.valor_desconto)}</strong>
+                    </div>
+                    <div>
+                      <small>Líquido</small>
+                      <strong className="liq">{brl(r.valor_liquido)}</strong>
+                    </div>
+                  </div>
+                  {r.pago_em && (
+                    <div className="mb-rep-rodape">Pago em {dataHoraBR(r.pago_em)}</div>
+                  )}
+                  {r.erro_mensagem && r.status === "ERRO" && (
+                    <div className="mb-rep-erro">{r.erro_mensagem}</div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
+
+      {toast && <div className={`mb-toast ${toast.tipo}`}>{toast.texto}</div>}
     </div>
   );
 }
