@@ -14,11 +14,28 @@ export const excluirZona = (id) => api.delete(`/motoboy/zonas/${id}`);
 export const calcularFrete = (slug, lat, lng) =>
   api.get(`/cardapio_digital/${slug}/frete`, { params: { lat, lng } });
 
-export default {
-  getConfigMotoboy, salvarConfigMotoboy,
-  criarZona, atualizarZona, excluirZona, calcularFrete,
-};
-
 // Sugestões de endereço (autocomplete). lat/lng = centro para priorizar resultados próximos
 export const buscarEndereco = (q, lat, lng) =>
   api.get("/geocode/buscar", { params: { q, lat, lng } });
+
+// Módulo exclusivo do Motoboy logado
+export const getMeuPerfilMotoboy = () => api.get("/motoboy/meu-perfil");
+export const alterarStatusMotoboy = (status_trabalho) =>
+  api.patch("/motoboy/status", { status_trabalho });
+export const atualizarChavePixMotoboy = (chave_pix) =>
+  api.patch("/motoboy/chave-pix", { chave_pix });
+export const getMeusRepassesMotoboy = () => api.get("/motoboy/meus-repasses");
+
+export default {
+  getConfigMotoboy,
+  salvarConfigMotoboy,
+  criarZona,
+  atualizarZona,
+  excluirZona,
+  calcularFrete,
+  buscarEndereco,
+  getMeuPerfilMotoboy,
+  alterarStatusMotoboy,
+  atualizarChavePixMotoboy,
+  getMeusRepassesMotoboy,
+};
