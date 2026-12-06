@@ -80,7 +80,10 @@ export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/e
 // --- REPASSE AO MOTOBOY (BAIXA MANUAL) ---
 export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
 export const marcarRepassePago = (id) => api.post(`/motoboys/repasses/${id}/marcar-pago`);
-export const getRepassesPagos = () => api.get("/motoboys/repasses-pagos");
+// Aceita filtros: { mes: "2026-12" } ou { data_inicio, data_fim }, { id_motorista }, { limite }
+export const getRepassesPagos = (params = {}) => api.get("/motoboys/repasses-pagos", { params });
+// Situação da chave Pix de cada motoboy + entregas ainda sem repasse (alerta do módulo financeiro)
+export const getMotoboysPixStatus = () => api.get("/motoboys/pix-status");
 // Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário)
 export const processarRepassesAgora = () => api.post("/motoboys/processar-repasses", {});
 

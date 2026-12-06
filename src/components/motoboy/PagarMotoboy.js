@@ -1,16 +1,39 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import {
   getRepassesPendentes,
   getRepassesPagos,
+  getMotoboysPixStatus,
   marcarRepassePago,
   processarRepassesAgora,
 } from "../../api/Api";
 import "./PagarMotoboy.css";
 
+/* ------------------------------------------------------------------ */
+/* Constantes e helpers                                                */
+/* ------------------------------------------------------------------ */
+
+const SEGUNDOS_ATUALIZACAO = 5; // contagem regressiva após "Já paguei"
+const LIMITE_HISTORICO = 1000; // máximo de linhas pedidas ao servidor
+
+const MESES = [
+  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
 const moeda = (v) =>
   Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+// R$ 1,2 mil / R$ 15 — usado só nos rótulos do gráfico
+const moedaCurta = (v) => {
+  const n = Number(v || 0);
+  if (n >= 1000) return `R$ ${(n / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  return `R$ ${n.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
+};
 
 // Aceita "2026-12-05" ou "2026-12-05T00:00:00.000Z" e mostra 05/12/2026
 const formatarDia = (v) => {
@@ -26,44 +49,227 @@ const formatarDataHora = (v) => {
 };
 
 const qtdEntregas = (r) => Number(r.qtd_entregas ?? r.qtd_pedidos ?? 0);
-const diaDoRepasse = (r) => r.data_turno || r.data_ref || r.criado_em;
+// dia_ref vem pronto do servidor (YYYY-MM-DD, sem deslocamento de fuso)
+const diaDoRepasse = (r) => r.dia_ref || r.data_turno || r.data_ref || r.criado_em;
+
+const mesAtualYM = () => {
+  const h = new Date();
+  return `${h.getFullYear()}-${pad2(h.getMonth() + 1)}`;
+};
+
+const mesAnteriorYM = () => {
+  const h = new Date();
+  const d = new Date(h.getFullYear(), h.getMonth() - 1, 1);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+};
+
+const rotuloMes = (ym) => {
+  const [a, m] = String(ym || "").split("-");
+  const idx = Number(m) - 1;
+  return a && MESES[idx] ? `${MESES[idx]}/${a}` : "-";
+};
+
+const ymValido = (ym) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(ym || ""));
+const diaValido = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+
+const normalizar = (s) =>
+  String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+const lerValor = (s) => {
+  const t = String(s ?? "").trim();
+  if (!t) return null;
+  const n = Number(t.replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+
+const numCsv = (v) => Number(v || 0).toFixed(2).replace(".", ",");
+const campoCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+const baixarArquivo = (nome, conteudo, tipo) => {
+  const blob = new Blob([conteudo], { type: tipo });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+/* ------------------------------------------------------------------ */
+/* Alerta de motoboy sem chave Pix                                     */
+/* ------------------------------------------------------------------ */
+
+function AlertaPix({ motoboys }) {
+  const problemas = motoboys.filter((m) => m.chave_status && m.chave_status !== "OK");
+  if (problemas.length === 0) return null;
+
+  return (
+    <div className="pm-alerta" role="alert">
+      <strong className="pm-alerta-titulo">
+        ⚠️ {problemas.length === 1
+          ? "1 motoboy com problema na chave Pix"
+          : `${problemas.length} motoboys com problema na chave Pix`}
+      </strong>
+      <ul className="pm-alerta-lista">
+        {problemas.map((m) => (
+          <li key={m.id_motorista}>
+            <b>{m.nome}</b>{" "}
+            {m.chave_status === "SEM_CHAVE" ? "não cadastrou a chave Pix" : "tem uma chave Pix inválida"}
+            {m.entregas_sem_repasse > 0 && (
+              <span className="pm-alerta-det">
+                {" "}— {m.entregas_sem_repasse} {m.entregas_sem_repasse === 1 ? "entrega aguardando" : "entregas aguardando"} ({moeda(m.valor_sem_repasse)} bruto)
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="pm-alerta-dica">
+        Sem a chave o repasse não é gerado. Peça para o motoboy corrigir em "Meus Repasses &amp; Pix".
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Componente principal                                                */
+/* ------------------------------------------------------------------ */
 
 function PagarMotoboy() {
   const navigate = useNavigate();
+
+  // Dados
   const [pendentes, setPendentes] = useState([]);
   const [pagos, setPagos] = useState([]);
+  const [motoboysPix, setMotoboysPix] = useState([]);
+
+  // Estado de tela
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
+  const [loadingPagos, setLoadingPagos] = useState(false);
+  const [erroPagos, setErroPagos] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [copiado, setCopiado] = useState(false);
   const [verHistorico, setVerHistorico] = useState(false);
   const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  const carregar = useCallback(async () => {
+  // Confirmação pós-pagamento
+  const [concluido, setConcluido] = useState(null); // { valor, nome, dia, restantes }
+  const [contagem, setContagem] = useState(SEGUNDOS_ATUALIZACAO);
+  const [pausado, setPausado] = useState(false);
+  const [atualizando, setAtualizando] = useState(false);
+
+  // Filtros do histórico
+  const [periodo, setPeriodo] = useState("mes_atual"); // mes_atual | mes_anterior | mes | custom | todos
+  const [mesEscolhido, setMesEscolhido] = useState(mesAtualYM());
+  const [dataIni, setDataIni] = useState("");
+  const [dataFim, setDataFim] = useState("");
+  const [idMotorista, setIdMotorista] = useState("");
+  const [busca, setBusca] = useState("");
+  const [valorMin, setValorMin] = useState("");
+  const [valorMax, setValorMax] = useState("");
+
+  // Gráfico / exportação
+  const [modoGrafico, setModoGrafico] = useState("dia"); // dia | motoboy
+  const [barraSel, setBarraSel] = useState(null);
+  const [msgExport, setMsgExport] = useState("");
+
+  const reqPagosRef = useRef(0);
+
+  /* ---------------- carregamento ---------------- */
+
+  const carregarPendentes = useCallback(async () => {
     try {
-      setLoading(true);
       setErro("");
-      const [resPend, resPagos] = await Promise.all([
-        getRepassesPendentes(),
-        getRepassesPagos().catch(() => ({ data: [] })), // histórico não pode travar o QR
-      ]);
-      const listaPend = Array.isArray(resPend.data) ? resPend.data : [];
-      setPendentes(listaPend);
-      setPagos(Array.isArray(resPagos.data) ? resPagos.data : []);
-      return listaPend;
+      const res = await getRepassesPendentes();
+      const lista = Array.isArray(res.data) ? res.data : [];
+      setPendentes(lista);
+      return lista;
     } catch (err) {
       console.error("Erro ao carregar repasses:", err);
       setErro(err.response?.data?.error || "Não foi possível carregar os repasses.");
       return null;
-    } finally {
-      setLoading(false);
     }
   }, []);
 
+  const carregarMotoboys = useCallback(async () => {
+    try {
+      const res = await getMotoboysPixStatus();
+      setMotoboysPix(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      // o alerta é um extra: nunca pode travar a tela de pagamento
+      console.error("Erro ao carregar situação do Pix dos motoboys:", err);
+    }
+  }, []);
+
+  const carregarInicial = useCallback(async () => {
+    setLoading(true);
+    await Promise.all([carregarPendentes(), carregarMotoboys()]);
+    setLoading(false);
+  }, [carregarPendentes, carregarMotoboys]);
+
   useEffect(() => {
-    carregar();
-  }, [carregar]);
+    carregarInicial();
+  }, [carregarInicial]);
+
+  // Parâmetros enviados ao servidor conforme o filtro de período/motoboy
+  const consultaPagos = useMemo(() => {
+    const params = { limite: LIMITE_HISTORICO };
+    if (idMotorista) params.id_motorista = idMotorista;
+
+    if (periodo === "mes_atual") params.mes = mesAtualYM();
+    else if (periodo === "mes_anterior") params.mes = mesAnteriorYM();
+    else if (periodo === "mes") {
+      if (!ymValido(mesEscolhido)) return { valido: false, aviso: "Escolha um mês válido." };
+      params.mes = mesEscolhido;
+    } else if (periodo === "custom") {
+      if (!diaValido(dataIni) && !diaValido(dataFim)) {
+        return { valido: false, aviso: "Informe a data inicial e/ou final do período." };
+      }
+      if (diaValido(dataIni) && diaValido(dataFim) && dataIni > dataFim) {
+        return { valido: false, aviso: "A data inicial não pode ser maior que a data final." };
+      }
+      if (diaValido(dataIni)) params.data_inicio = dataIni;
+      if (diaValido(dataFim)) params.data_fim = dataFim;
+    }
+    return { valido: true, params };
+  }, [periodo, mesEscolhido, dataIni, dataFim, idMotorista]);
+
+  useEffect(() => {
+    if (!consultaPagos.valido) {
+      reqPagosRef.current += 1;
+      setPagos([]);
+      setLoadingPagos(false);
+      setErroPagos(consultaPagos.aviso || "");
+      return undefined;
+    }
+    const id = ++reqPagosRef.current;
+    setLoadingPagos(true);
+    setErroPagos("");
+    const t = setTimeout(async () => {
+      try {
+        const res = await getRepassesPagos(consultaPagos.params);
+        if (id !== reqPagosRef.current) return;
+        setPagos(Array.isArray(res.data) ? res.data : []);
+      } catch (err) {
+        if (id !== reqPagosRef.current) return;
+        console.error("Erro ao carregar histórico de pagamentos:", err);
+        setPagos([]);
+        setErroPagos(err.response?.data?.error || "Não foi possível carregar o histórico de pagamentos.");
+      } finally {
+        if (id === reqPagosRef.current) setLoadingPagos(false);
+      }
+    }, 250); // pequena espera: digitar datas não dispara uma consulta por tecla
+    return () => clearTimeout(t);
+  }, [consultaPagos, refreshKey]);
+
+  /* ---------------- pagamento + confirmação ---------------- */
 
   const repasse = pendentes[0];
 
@@ -85,12 +291,15 @@ function PagarMotoboy() {
       setSalvando(true);
       await marcarRepassePago(repasse.id_repasse);
       const restantes = pendentes.filter((p) => p.id_repasse !== repasse.id_repasse);
-      if (restantes.length === 0) {
-        navigate("/inicio");
-        return;
-      }
       setPendentes(restantes);
-      carregar();
+      setPausado(false);
+      setContagem(SEGUNDOS_ATUALIZACAO);
+      setConcluido({
+        valor: repasse.valor_liquido,
+        nome: repasse.nome_motorista || "MOTOBOY",
+        dia: diaDoRepasse(repasse),
+        restantes: restantes.length,
+      });
     } catch (err) {
       alert(err.response?.data?.error || "Não foi possível marcar como pago.");
     } finally {
@@ -98,12 +307,48 @@ function PagarMotoboy() {
     }
   };
 
+  // Recarrega a própria tela: próximo QR pendente, ou relatório já com o novo pagamento
+  const atualizarAgora = useCallback(async () => {
+    if (!concluido || atualizando) return;
+    setAtualizando(true);
+
+    // garante que o pagamento recém-feito apareça no relatório (mês certo, sem filtros escondendo)
+    const ym = String(concluido.dia || "").slice(0, 7);
+    if (ymValido(ym) && ym !== mesAtualYM()) {
+      setPeriodo("mes");
+      setMesEscolhido(ym);
+    } else {
+      setPeriodo("mes_atual");
+    }
+    setIdMotorista("");
+    setBusca("");
+    setValorMin("");
+    setValorMax("");
+
+    await Promise.all([carregarPendentes(), carregarMotoboys()]);
+    setRefreshKey((k) => k + 1);
+    setVerHistorico(false);
+    setConcluido(null);
+    setAtualizando(false);
+  }, [concluido, atualizando, carregarPendentes, carregarMotoboys]);
+
+  useEffect(() => {
+    if (!concluido || pausado || atualizando) return undefined;
+    if (contagem <= 0) {
+      atualizarAgora();
+      return undefined;
+    }
+    const t = setTimeout(() => setContagem((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [concluido, contagem, pausado, atualizando, atualizarAgora]);
+
   const gerarRepasseAgora = async () => {
     try {
       setGerando(true);
       setAviso("");
       await processarRepassesAgora();
-      const listaPend = await carregar();
+      const [listaPend] = await Promise.all([carregarPendentes(), carregarMotoboys()]);
+      setRefreshKey((k) => k + 1);
       if (listaPend && listaPend.length > 0) {
         setVerHistorico(false); // já mostra o QR Code do repasse gerado
       } else if (listaPend) {
@@ -116,8 +361,242 @@ function PagarMotoboy() {
     }
   };
 
+  /* ---------------- filtros no cliente + totais ---------------- */
+
+  const opcoesMotoboy = useMemo(() => {
+    const mapa = new Map();
+    motoboysPix.forEach((m) => mapa.set(String(m.id_motorista), m.nome));
+    pagos.forEach((r) => {
+      if (r.id_motorista != null && !mapa.has(String(r.id_motorista))) {
+        mapa.set(String(r.id_motorista), r.nome_motorista || "MOTOBOY");
+      }
+    });
+    return [...mapa.entries()].map(([id, nome]) => ({ id, nome }));
+  }, [motoboysPix, pagos]);
+
+  const pagosFiltrados = useMemo(() => {
+    const termo = normalizar(busca).trim();
+    const min = lerValor(valorMin);
+    const max = lerValor(valorMax);
+    return pagos
+      .filter((r) => {
+        const liquido = Number(r.valor_liquido || 0);
+        if (min !== null && liquido < min) return false;
+        if (max !== null && liquido > max) return false;
+        if (termo) {
+          const palheiro = normalizar(
+            `${r.nome_motorista} ${r.id_repasse} #${r.id_repasse} ${formatarDia(diaDoRepasse(r))} ${moeda(liquido)} ${liquido}`
+          );
+          if (!palheiro.includes(termo)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const da = String(diaDoRepasse(a) || "").slice(0, 10);
+        const db = String(diaDoRepasse(b) || "").slice(0, 10);
+        if (da !== db) return da < db ? 1 : -1;
+        return Number(b.id_repasse) - Number(a.id_repasse);
+      });
+  }, [pagos, busca, valorMin, valorMax]);
+
+  const resumo = useMemo(() => {
+    const r = { pago: 0, entregas: 0, bruto: 0, retido: 0, pagamentos: pagosFiltrados.length };
+    pagosFiltrados.forEach((x) => {
+      r.pago += Number(x.valor_liquido || 0);
+      r.bruto += Number(x.valor_bruto || 0);
+      r.retido += Number(x.valor_desconto || 0);
+      r.entregas += qtdEntregas(x);
+    });
+    r.ticket = r.entregas > 0 ? r.pago / r.entregas : 0;
+    return r;
+  }, [pagosFiltrados]);
+
+  const porMotoboy = useMemo(() => {
+    const mapa = new Map();
+    pagosFiltrados.forEach((r) => {
+      const chave = r.id_motorista != null ? String(r.id_motorista) : r.nome_motorista;
+      const o = mapa.get(chave) || { chave, nome: r.nome_motorista || "MOTOBOY", valor: 0, entregas: 0, pagamentos: 0 };
+      o.valor += Number(r.valor_liquido || 0);
+      o.entregas += qtdEntregas(r);
+      o.pagamentos += 1;
+      mapa.set(chave, o);
+    });
+    return [...mapa.values()].sort((a, b) => b.valor - a.valor);
+  }, [pagosFiltrados]);
+
+  const dadosGrafico = useMemo(() => {
+    const porDia = new Map();
+    pagosFiltrados.forEach((r) => {
+      const dia = String(diaDoRepasse(r) || "").slice(0, 10);
+      if (!diaValido(dia)) return;
+      const o = porDia.get(dia) || { valor: 0, entregas: 0 };
+      o.valor += Number(r.valor_liquido || 0);
+      o.entregas += qtdEntregas(r);
+      porDia.set(dia, o);
+    });
+    const dias = [...porDia.keys()].sort();
+    const meses = new Set(dias.map((d) => d.slice(0, 7)));
+    const agruparMes = dias.length > 45 && meses.size > 1; // histórico longo: uma barra por mês
+
+    const mapa = new Map();
+    dias.forEach((d) => {
+      const chave = agruparMes ? d.slice(0, 7) : d;
+      const o = mapa.get(chave) || { chave, valor: 0, entregas: 0 };
+      o.valor += porDia.get(d).valor;
+      o.entregas += porDia.get(d).entregas;
+      mapa.set(chave, o);
+    });
+    const barras = [...mapa.values()].map((b) => ({
+      ...b,
+      rotulo: agruparMes
+        ? `${MESES_CURTOS[Number(b.chave.slice(5, 7)) - 1]}/${b.chave.slice(2, 4)}`
+        : `${b.chave.slice(8, 10)}/${b.chave.slice(5, 7)}`,
+      titulo: agruparMes ? rotuloMes(b.chave) : formatarDia(b.chave),
+    }));
+    return { barras, agruparMes, max: barras.reduce((m, b) => Math.max(m, b.valor), 0) };
+  }, [pagosFiltrados]);
+
+  useEffect(() => {
+    setBarraSel(null);
+  }, [dadosGrafico, modoGrafico]);
+
+  const maxMotoboy = porMotoboy.reduce((m, x) => Math.max(m, x.valor), 0);
+  const barraAtiva = dadosGrafico.barras.find((b) => b.chave === barraSel) || null;
+
+  const aguardando = useMemo(
+    () =>
+      motoboysPix.reduce(
+        (acc, m) => ({
+          entregas: acc.entregas + Number(m.entregas_sem_repasse || 0),
+          valor: acc.valor + Number(m.valor_sem_repasse || 0),
+        }),
+        { entregas: 0, valor: 0 }
+      ),
+    [motoboysPix]
+  );
+
+  const rotuloPeriodo = useMemo(() => {
+    if (periodo === "mes_atual") return rotuloMes(mesAtualYM());
+    if (periodo === "mes_anterior") return rotuloMes(mesAnteriorYM());
+    if (periodo === "mes") return rotuloMes(mesEscolhido);
+    if (periodo === "custom") {
+      if (diaValido(dataIni) && diaValido(dataFim)) return `${formatarDia(dataIni)} a ${formatarDia(dataFim)}`;
+      if (diaValido(dataIni)) return `a partir de ${formatarDia(dataIni)}`;
+      if (diaValido(dataFim)) return `até ${formatarDia(dataFim)}`;
+      return "Período personalizado";
+    }
+    return "Todo o histórico";
+  }, [periodo, mesEscolhido, dataIni, dataFim]);
+
+  const nomeMotoboyFiltro = idMotorista
+    ? opcoesMotoboy.find((o) => o.id === String(idMotorista))?.nome || "Motoboy selecionado"
+    : "Todos";
+
+  const temFiltroExtra = Boolean(idMotorista || busca.trim() || valorMin.trim() || valorMax.trim());
+
+  const limparFiltros = () => {
+    setPeriodo("mes_atual");
+    setMesEscolhido(mesAtualYM());
+    setDataIni("");
+    setDataFim("");
+    setIdMotorista("");
+    setBusca("");
+    setValorMin("");
+    setValorMax("");
+  };
+
+  /* ---------------- exportação / compartilhamento ---------------- */
+
+  const montarTextoFechamento = () => {
+    const linhas = [];
+    linhas.push("FECHAMENTO — PAGAMENTO DE MOTOBOY");
+    linhas.push(`Período: ${rotuloPeriodo}`);
+    linhas.push(`Motoboy: ${nomeMotoboyFiltro}`);
+    linhas.push("");
+    linhas.push(`Pagamentos: ${resumo.pagamentos}`);
+    linhas.push(`Entregas: ${resumo.entregas}`);
+    linhas.push(`Total bruto das taxas: ${moeda(resumo.bruto)}`);
+    linhas.push(`Retido (taxa/desconto): ${moeda(resumo.retido)}`);
+    linhas.push(`TOTAL PAGO: ${moeda(resumo.pago)}`);
+    linhas.push(`Ticket médio por entrega: ${moeda(resumo.ticket)}`);
+    if (porMotoboy.length > 0) {
+      linhas.push("");
+      linhas.push("Por motoboy:");
+      porMotoboy.forEach((m) => linhas.push(`• ${m.nome}: ${m.entregas} entregas — ${moeda(m.valor)}`));
+    }
+    if (pagosFiltrados.length > 0) {
+      linhas.push("");
+      linhas.push("Pagamentos:");
+      pagosFiltrados.forEach((r) =>
+        linhas.push(
+          `${formatarDia(diaDoRepasse(r))} • ${r.nome_motorista} • ${qtdEntregas(r)} entregas • ${moeda(r.valor_liquido)}`
+        )
+      );
+    }
+    if (pagos.length >= LIMITE_HISTORICO) {
+      linhas.push("");
+      linhas.push(`Obs.: o histórico foi limitado aos ${LIMITE_HISTORICO} pagamentos mais recentes.`);
+    }
+    return linhas.join("\n");
+  };
+
+  const avisarExport = (texto) => {
+    setMsgExport(texto);
+    setTimeout(() => setMsgExport(""), 3000);
+  };
+
+  const copiarFechamento = async () => {
+    try {
+      await navigator.clipboard.writeText(montarTextoFechamento());
+      avisarExport("Fechamento copiado! É só colar no WhatsApp ou onde quiser.");
+    } catch {
+      avisarExport("Não foi possível copiar. Use o botão de CSV.");
+    }
+  };
+
+  const compartilharFechamento = async () => {
+    const texto = montarTextoFechamento();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Fechamento motoboy — ${rotuloPeriodo}`, text: texto });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // a pessoa cancelou
+      }
+    }
+    copiarFechamento();
+  };
+
+  const baixarCsv = () => {
+    const cab = ["Repasse", "Dia", "Motoboy", "Entregas", "Bruto", "Desconto", "Pago", "Pago em"];
+    const linhas = pagosFiltrados.map((r) =>
+      [
+        r.id_repasse,
+        formatarDia(diaDoRepasse(r)),
+        r.nome_motorista,
+        qtdEntregas(r),
+        numCsv(r.valor_bruto),
+        numCsv(r.valor_desconto),
+        numCsv(r.valor_liquido),
+        r.pago_em ? formatarDataHora(r.pago_em) : "",
+      ]
+        .map(campoCsv)
+        .join(";")
+    );
+    linhas.push(
+      ["TOTAL", "", "", resumo.entregas, numCsv(resumo.bruto), numCsv(resumo.retido), numCsv(resumo.pago), ""]
+        .map(campoCsv)
+        .join(";")
+    );
+    const conteudo = `\uFEFF${[cab.map(campoCsv).join(";"), ...linhas].join("\r\n")}`; // BOM + ";" abre certo no Excel BR
+    const sufixo = String(rotuloPeriodo).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "periodo";
+    baixarArquivo(`fechamento-motoboy-${sufixo}.csv`, conteudo, "text/csv;charset=utf-8");
+    avisarExport("CSV baixado.");
+  };
+
+  /* ---------------- renderização ---------------- */
+
   const mostrandoQr = pendentes.length > 0 && !verHistorico;
-  const totalPago = pagos.reduce((acc, r) => acc + Number(r.valor_liquido || 0), 0);
 
   if (loading) {
     return (
@@ -129,14 +608,64 @@ function PagarMotoboy() {
     );
   }
 
+  // Confirmação de pagamento concluído (com timer)
+  if (concluido) {
+    return (
+      <div className="pagar-motoboy">
+        <div className="pm-card pm-card-estreito pm-concluido" role="status" aria-live="polite">
+          <div className="pm-check" aria-hidden="true">
+            <svg viewBox="0 0 52 52" width="44" height="44">
+              <path d="M14 27 l8 8 l16 -18" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+          <h2 className="pm-concluido-titulo">Pagamento registrado!</h2>
+          <p className="pm-concluido-texto">
+            <strong>{moeda(concluido.valor)}</strong> pago a <strong>{concluido.nome}</strong>
+            {concluido.dia ? ` (dia ${formatarDia(concluido.dia)})` : ""}.
+          </p>
+          <p className="pm-dica">
+            {concluido.restantes > 0
+              ? `Ainda ${concluido.restantes === 1 ? "há 1 repasse pendente" : `há ${concluido.restantes} repasses pendentes`}: o próximo QR Code será exibido.`
+              : "Nenhum repasse pendente: você verá o relatório já com este pagamento contabilizado."}
+          </p>
+
+          <div className="pm-timer">
+            <div className="pm-timer-barra">
+              <div
+                className="pm-timer-preenchido"
+                style={{ width: `${(contagem / SEGUNDOS_ATUALIZACAO) * 100}%` }}
+              />
+            </div>
+            <span className="pm-timer-texto">
+              {atualizando
+                ? "Atualizando..."
+                : pausado
+                ? "Contagem pausada"
+                : `Atualizando em ${contagem}s...`}
+            </span>
+          </div>
+
+          <div className="pm-acoes pm-acoes-centro">
+            <button className="pm-btn pm-btn-sec" onClick={() => setPausado((p) => !p)} disabled={atualizando}>
+              {pausado ? "Continuar contagem" : "Pausar contagem"}
+            </button>
+            <button className="pm-btn pm-btn-pri" onClick={atualizarAgora} disabled={atualizando}>
+              {atualizando ? "Atualizando..." : "Atualizar agora"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (erro) {
     return (
       <div className="pagar-motoboy">
-        <div className="pm-card">
+        <div className="pm-card pm-card-estreito">
           <p className="pm-erro">{erro}</p>
           <div className="pm-acoes">
             <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>Voltar ao início</button>
-            <button className="pm-btn pm-btn-pri" onClick={carregar}>Tentar de novo</button>
+            <button className="pm-btn pm-btn-pri" onClick={carregarInicial}>Tentar de novo</button>
           </div>
         </div>
       </div>
@@ -147,8 +676,10 @@ function PagarMotoboy() {
     <div className="pagar-motoboy">
       <h2 className="pm-titulo">Pagamento do motoboy</h2>
 
+      <AlertaPix motoboys={motoboysPix} />
+
       {mostrandoQr ? (
-        <div className="pm-card">
+        <div className="pm-card pm-card-estreito">
           {pendentes.length > 1 && (
             <p className="pm-contador">Repasse 1 de {pendentes.length} pendentes</p>
           )}
@@ -211,10 +742,11 @@ function PagarMotoboy() {
         </div>
       ) : (
         <div className="pm-card">
+          {/* Topo: ações de navegação + gerar repasse */}
           <div className="pm-topo-rel">
             <div>
-              <span className="pm-rotulo">Total pago ({pagos.length === 1 ? "último repasse" : `últimos ${pagos.length} repasses`})</span>
-              <strong className="pm-valor">{moeda(totalPago)}</strong>
+              <span className="pm-rotulo">Relatório financeiro</span>
+              <strong className="pm-subtitulo">{rotuloPeriodo}</strong>
             </div>
             <div className="pm-acoes-topo">
               {pendentes.length > 0 && (
@@ -233,8 +765,225 @@ function PagarMotoboy() {
           </button>
           {aviso && <p className="pm-aviso">{aviso}</p>}
 
-          {pagos.length === 0 ? (
-            <p className="msg-vazia">Nenhum pagamento ao motoboy registrado ainda.</p>
+          {/* Filtros */}
+          <section className="pm-filtros" aria-label="Filtros do relatório">
+            <div className="pm-filtros-grade">
+              <label className="pm-campo">
+                <span className="pm-rotulo">Período</span>
+                <select value={periodo} onChange={(e) => setPeriodo(e.target.value)}>
+                  <option value="mes_atual">Este mês ({rotuloMes(mesAtualYM())})</option>
+                  <option value="mes_anterior">Mês anterior ({rotuloMes(mesAnteriorYM())})</option>
+                  <option value="mes">Escolher mês/ano</option>
+                  <option value="custom">Período personalizado</option>
+                  <option value="todos">Todos</option>
+                </select>
+              </label>
+
+              {periodo === "mes" && (
+                <label className="pm-campo">
+                  <span className="pm-rotulo">Mês/ano</span>
+                  <input type="month" value={mesEscolhido} onChange={(e) => setMesEscolhido(e.target.value)} />
+                </label>
+              )}
+
+              {periodo === "custom" && (
+                <>
+                  <label className="pm-campo">
+                    <span className="pm-rotulo">Data inicial</span>
+                    <input type="date" value={dataIni} max={dataFim || undefined} onChange={(e) => setDataIni(e.target.value)} />
+                  </label>
+                  <label className="pm-campo">
+                    <span className="pm-rotulo">Data final</span>
+                    <input type="date" value={dataFim} min={dataIni || undefined} onChange={(e) => setDataFim(e.target.value)} />
+                  </label>
+                </>
+              )}
+
+              {opcoesMotoboy.length > 1 && (
+                <label className="pm-campo">
+                  <span className="pm-rotulo">Motoboy</span>
+                  <select value={idMotorista} onChange={(e) => setIdMotorista(e.target.value)}>
+                    <option value="">Todos</option>
+                    {opcoesMotoboy.map((o) => (
+                      <option key={o.id} value={o.id}>{o.nome}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="pm-campo pm-campo-busca">
+                <span className="pm-rotulo">Buscar</span>
+                <input
+                  type="search"
+                  placeholder="Nome, nº do repasse, dia ou valor"
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                />
+              </label>
+
+              <label className="pm-campo">
+                <span className="pm-rotulo">Valor pago de (R$)</span>
+                <input type="text" inputMode="decimal" placeholder="0,00" value={valorMin} onChange={(e) => setValorMin(e.target.value)} />
+              </label>
+              <label className="pm-campo">
+                <span className="pm-rotulo">até (R$)</span>
+                <input type="text" inputMode="decimal" placeholder="999,99" value={valorMax} onChange={(e) => setValorMax(e.target.value)} />
+              </label>
+            </div>
+
+            {(temFiltroExtra || periodo !== "mes_atual") && (
+              <button className="pm-link pm-link-esq" onClick={limparFiltros}>Limpar filtros</button>
+            )}
+          </section>
+
+          {erroPagos && <p className="pm-erro">{erroPagos}</p>}
+          {pagos.length >= LIMITE_HISTORICO && (
+            <p className="pm-aviso">
+              Mostrando os {LIMITE_HISTORICO} pagamentos mais recentes. Use o filtro de período para ver o restante.
+            </p>
+          )}
+
+          {/* Cards de resumo */}
+          <div className={`pm-cards${loadingPagos ? " pm-carregando" : ""}`}>
+            <div className="pm-mini pm-mini-destaque">
+              <span className="pm-rotulo">Total pago no período</span>
+              <strong className="pm-mini-valor">{moeda(resumo.pago)}</strong>
+              <span className="pm-mini-sub">{resumo.pagamentos} {resumo.pagamentos === 1 ? "pagamento" : "pagamentos"}</span>
+            </div>
+            <div className="pm-mini">
+              <span className="pm-rotulo">Total de entregas</span>
+              <strong className="pm-mini-valor">{resumo.entregas}</strong>
+              <span className="pm-mini-sub">no período filtrado</span>
+            </div>
+            <div className="pm-mini">
+              <span className="pm-rotulo">Ticket médio por entrega</span>
+              <strong className="pm-mini-valor">{moeda(resumo.ticket)}</strong>
+              <span className="pm-mini-sub">valor pago ÷ entregas</span>
+            </div>
+            <div className="pm-mini">
+              <span className="pm-rotulo">Retido (taxa/desconto)</span>
+              <strong className="pm-mini-valor pm-mini-retido">{moeda(resumo.retido)}</strong>
+              <span className="pm-mini-sub">bruto {moeda(resumo.bruto)}</span>
+            </div>
+          </div>
+
+          {aguardando.entregas > 0 && (
+            <p className="pm-info">
+              ⏳ Aguardando fechamento: {aguardando.entregas} {aguardando.entregas === 1 ? "entrega" : "entregas"} ({moeda(aguardando.valor)} bruto) ainda sem repasse gerado.
+            </p>
+          )}
+
+          {/* Gráfico */}
+          <section className="pm-grafico" aria-label="Gráfico de pagamentos">
+            <div className="pm-grafico-topo">
+              <strong>{modoGrafico === "dia" ? (dadosGrafico.agruparMes ? "Pagamentos por mês" : "Pagamentos por dia") : "Comparativo por motoboy"}</strong>
+              <div className="pm-seg" role="tablist">
+                <button
+                  role="tab"
+                  aria-selected={modoGrafico === "dia"}
+                  className={`pm-seg-btn${modoGrafico === "dia" ? " ativo" : ""}`}
+                  onClick={() => setModoGrafico("dia")}
+                >
+                  Por dia
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={modoGrafico === "motoboy"}
+                  className={`pm-seg-btn${modoGrafico === "motoboy" ? " ativo" : ""}`}
+                  onClick={() => setModoGrafico("motoboy")}
+                >
+                  Por motoboy
+                </button>
+              </div>
+            </div>
+
+            {pagosFiltrados.length === 0 ? (
+              <p className="msg-vazia">{loadingPagos ? "Carregando..." : "Sem pagamentos neste filtro para montar o gráfico."}</p>
+            ) : modoGrafico === "dia" ? (
+              <>
+                <div className="pm-barras-wrap">
+                  <div className="pm-eixo">
+                    <span>{moedaCurta(dadosGrafico.max)}</span>
+                    <span>{moedaCurta(dadosGrafico.max / 2)}</span>
+                    <span>R$ 0</span>
+                  </div>
+                  <div className="pm-barras" role="list">
+                    {dadosGrafico.barras.map((b) => {
+                      const altura = dadosGrafico.max > 0 ? Math.max((b.valor / dadosGrafico.max) * 100, 3) : 3;
+                      const ativa = barraSel === b.chave;
+                      return (
+                        <button
+                          key={b.chave}
+                          role="listitem"
+                          className={`pm-col${ativa ? " ativa" : ""}`}
+                          onClick={() => setBarraSel(ativa ? null : b.chave)}
+                          aria-label={`${b.titulo}: ${moeda(b.valor)}, ${b.entregas} entregas`}
+                        >
+                          <span className="pm-col-area">
+                            {dadosGrafico.barras.length <= 7 && <span className="pm-col-valor">{moedaCurta(b.valor)}</span>}
+                            <span className="pm-col-barra" style={{ height: `${altura}%` }} />
+                          </span>
+                          <span className="pm-col-rotulo">{b.rotulo}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <p className="pm-grafico-detalhe">
+                  {barraAtiva
+                    ? `${barraAtiva.titulo} • ${moeda(barraAtiva.valor)} • ${barraAtiva.entregas} ${barraAtiva.entregas === 1 ? "entrega" : "entregas"}`
+                    : "Toque em uma barra para ver o valor e as entregas."}
+                </p>
+              </>
+            ) : (
+              <ul className="pm-hbarras">
+                {porMotoboy.map((m) => (
+                  <li key={m.chave}>
+                    <div className="pm-hbarra-topo">
+                      <span className="pm-hbarra-nome">{m.nome}</span>
+                      <span className="pm-hbarra-valor">{moeda(m.valor)}</span>
+                    </div>
+                    <div className="pm-hbarra-trilho">
+                      <div
+                        className="pm-hbarra-preenchido"
+                        style={{ width: `${maxMotoboy > 0 ? Math.max((m.valor / maxMotoboy) * 100, 2) : 2}%` }}
+                      />
+                    </div>
+                    <span className="pm-mini-sub">
+                      {m.entregas} {m.entregas === 1 ? "entrega" : "entregas"} • {m.pagamentos} {m.pagamentos === 1 ? "pagamento" : "pagamentos"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Exportar / compartilhar */}
+          <div className="pm-export">
+            <span className="pm-rotulo">Fechamento do período</span>
+            <div className="pm-export-botoes">
+              <button className="pm-btn pm-btn-sec" onClick={compartilharFechamento} disabled={pagosFiltrados.length === 0}>
+                Compartilhar
+              </button>
+              <button className="pm-btn pm-btn-sec" onClick={copiarFechamento} disabled={pagosFiltrados.length === 0}>
+                Copiar texto
+              </button>
+              <button className="pm-btn pm-btn-sec" onClick={baixarCsv} disabled={pagosFiltrados.length === 0}>
+                Baixar CSV
+              </button>
+            </div>
+            {msgExport && <p className="pm-aviso" role="status">{msgExport}</p>}
+          </div>
+
+          {/* Tabela */}
+          {pagosFiltrados.length === 0 ? (
+            <p className="msg-vazia">
+              {loadingPagos
+                ? "Carregando pagamentos..."
+                : pagos.length > 0
+                ? "Nenhum pagamento corresponde à busca ou à faixa de valor."
+                : "Nenhum pagamento ao motoboy registrado neste período."}
+            </p>
           ) : (
             <div className="pm-tabela-wrap">
               <table className="pm-tabela">
@@ -250,7 +999,7 @@ function PagarMotoboy() {
                   </tr>
                 </thead>
                 <tbody>
-                  {pagos.map((r) => (
+                  {pagosFiltrados.map((r) => (
                     <tr key={r.id_repasse}>
                       <td>{formatarDia(diaDoRepasse(r))}</td>
                       <td>{r.nome_motorista}</td>
@@ -262,6 +1011,16 @@ function PagarMotoboy() {
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={2}><strong>Total</strong></td>
+                    <td><strong>{resumo.entregas}</strong></td>
+                    <td><strong>{moeda(resumo.bruto)}</strong></td>
+                    <td><strong>{moeda(resumo.retido)}</strong></td>
+                    <td><strong>{moeda(resumo.pago)}</strong></td>
+                    <td></td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
