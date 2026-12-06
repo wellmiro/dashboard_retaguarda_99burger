@@ -36,7 +36,7 @@ function Login({ onLoginSuccess }) {
 
         if (onLoginSuccess) { onLoginSuccess(); }
 
-        const destinos = { cozinha: "/produto-estoque", motoboy: "/configurar-rotas" };
+        const destinos = { cozinha: "/produto-estoque", motoboy: "/motoboy-inicio" };
         const destino = destinos[funcaoAtual] || "/inicio";
         setTimeout(() => { navigate(destino); }, 200);
       } else {
