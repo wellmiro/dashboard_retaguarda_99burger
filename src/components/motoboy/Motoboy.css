@@ -202,3 +202,47 @@
   .mb-status.on, .mb-btn-atualizar.girando svg, .mb-toast { animation: none; }
 }
 
+/* ---------- cards clicáveis (correção da cor preta padrão de <button>) ---------- */
+.mb-card.mb-clickable {
+  color: var(--mb-txt);
+  font: inherit;
+  text-align: center;
+  align-items: center;
+  cursor: pointer;
+  width: 100%;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.mb-card.mb-clickable:hover {
+  border-color: #365080;
+  background: var(--mb-card-2);
+}
+
+.mb-card.mb-clickable:active {
+  transform: scale(0.98);
+}
+
+.mb-card.mb-clickable .valor {
+  color: #ffffff;
+}
+
+.mb-card.mb-clickable.andamento .valor {
+  color: var(--mb-amber);
+}
+
+.mb-card.mb-clickable.destaque .valor {
+  color: var(--mb-em-fraco);
+}
+
+.mb-link-ver {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--mb-blue);
+}
+
+
