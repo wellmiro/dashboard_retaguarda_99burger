@@ -92,7 +92,7 @@ export default function MotoboyEntregasMapa() {
     return () => clearInterval(t);
   }, [carregar]);
 
-  // monta/atualiza o mapa sempre que rota/entregas mudarem
+  // monta/atualiza o mapa sempre que rota/entregas/modo mudarem
   useEffect(() => {
     if (!divMapaRef.current) return;
 
@@ -112,7 +112,7 @@ export default function MotoboyEntregasMapa() {
     }
     camadaRotaRef.current = L.layerGroup().addTo(map);
 
-    // tile layer satélite
+    // tile layers
     const satelite = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       { maxZoom: 19, attribution: "Esri World Imagery" }
@@ -133,10 +133,14 @@ export default function MotoboyEntregasMapa() {
       street.addTo(camadaRotaRef.current);
     }
 
+    // ✅ Acumula coordenadas válidas para o fitBounds (sem usar featureGroup.getBounds)
+    const pontosBounds = [];
+
     // Ponto 0 — Lanchonete
     const loja = rota?.estabelecimento;
     if (loja?.latitude && loja?.longitude) {
-      L.marker([Number(loja.latitude), Number(loja.longitude)], {
+      const latLngLoja = [Number(loja.latitude), Number(loja.longitude)];
+      L.marker(latLngLoja, {
         icon: L.divIcon({
           className: "",
           html: `<div style="background:#f59e0b;color:#000;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5)">
@@ -146,13 +150,15 @@ export default function MotoboyEntregasMapa() {
           iconAnchor: [17, 17],
         }),
       }).addTo(camadaRotaRef.current).bindPopup(`<b>${loja.nome || "Lanchonete"}</b>`);
+      pontosBounds.push(latLngLoja);
     }
 
     // Pins numerados das entregas em andamento
     const pins = rota?.pins || [];
     pins.forEach((p, idx) => {
       if (!p?.latitude || !p?.longitude) return;
-      L.marker([Number(p.latitude), Number(p.longitude)], {
+      const latLngPin = [Number(p.latitude), Number(p.longitude)];
+      L.marker(latLngPin, {
         icon: L.divIcon({
           className: "",
           html: `<div style="background:#10b981;color:#03251c;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.6)">${idx + 1}</div>`,
@@ -162,6 +168,7 @@ export default function MotoboyEntregasMapa() {
       }).addTo(camadaRotaRef.current).bindPopup(
         `<b>#${idx + 1} — Pedido ${p.id_pedido || ""}</b><br/>${p.endereco || ""}`
       );
+      pontosBounds.push(latLngPin);
     });
 
     // Polilinha real (OSRM geometry — GeoJSON coordinates são [lng, lat])
@@ -174,12 +181,16 @@ export default function MotoboyEntregasMapa() {
         lineCap: "round",
         lineJoin: "round",
       }).addTo(camadaRotaRef.current);
+      // adiciona os vértices da rota ao bounds (podem se estender além dos pins)
+      coords.forEach((c) => pontosBounds.push(c));
     }
 
-    // Ajusta bounds
-    if (camadaRotaRef.current.getLayers().length) {
-      const group = L.featureGroup(camadaRotaRef.current.getLayers());
-      map.fitBounds(group.getBounds().pad(0.15));
+    // ✅ Ajusta bounds usando L.latLngBounds direto do array de coordenadas
+    if (pontosBounds.length > 0) {
+      const bounds = L.latLngBounds(pontosBounds);
+      if (bounds.isValid()) {
+        map.fitBounds(bounds.pad(0.15));
+      }
     }
   }, [rota, entregas, modoMapa]);
 
