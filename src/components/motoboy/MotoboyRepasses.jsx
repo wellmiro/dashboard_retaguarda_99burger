@@ -246,7 +246,6 @@ const FILTROS_STATUS = [
   { id: "todos", rotulo: "Todos" },
   { id: "pagos", rotulo: "Pagos" },
   { id: "abertos", rotulo: "A receber" },
-  { id: "problemas", rotulo: "Com problema" },
 ];
 
 const PERIODOS_REP = [
@@ -337,7 +336,9 @@ export default function MotoboyRepasses() {
       const d = resPerfil.data || {};
       setPerfil(d);
       setChavePix(d.motorista?.chave_pix || "");
-      setRepasses(Array.isArray(resLista.data) ? resLista.data : []);
+      // Fechamentos com erro/sem chave não aparecem: só pagos e a receber
+      const lista = Array.isArray(resLista.data) ? resLista.data : [];
+      setRepasses(lista.filter((r) => statusDe(r.status).grupo !== "problemas"));
       setErro("");
       setAtualizadoEm(new Date());
     } catch (e) {
@@ -539,11 +540,6 @@ export default function MotoboyRepasses() {
     }
   };
 
-  const verProblemas = () => {
-    setAba("fechamentos");
-    setFiltroStatus("problemas");
-    setPeriodoRep("todos");
-  };
 
   /* ---------------- render ---------------- */
   if (carregando) {
@@ -596,16 +592,6 @@ export default function MotoboyRepasses() {
             <FaExclamationTriangle aria-hidden="true" />
             <span>Você ainda não cadastrou sua chave Pix. Sem ela não dá para pagar seus repasses.</span>
             <button type="button" onClick={iniciarEdicao}>Cadastrar agora</button>
-          </div>
-        ) : resumo.problemas > 0 ? (
-          <div className="mbr-alert danger" role="alert">
-            <FaExclamationTriangle aria-hidden="true" />
-            <span>
-              {resumo.problemas === 1
-                ? "Você tem 1 fechamento com problema."
-                : `Você tem ${resumo.problemas} fechamentos com problema.`}
-            </span>
-            <button type="button" onClick={verProblemas}>Ver</button>
           </div>
         ) : null}
 
