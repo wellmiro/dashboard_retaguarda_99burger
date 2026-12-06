@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom";
 import {
   FaSyncAlt, FaMapMarkerAlt, FaWaze, FaWhatsapp, FaStore, FaRoute, FaClock,
+  FaExpand, FaLocationArrow, FaDirections,
 } from "react-icons/fa";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -11,19 +12,43 @@ import {
   getRotaMapaMotoboy,
 } from "../../api/Motoboy";
 import "./Motoboy.css";
+import "./MotoboyMapa.css";
 
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
 const brl = (v) =>
   Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
+const km = (v) =>
+  Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 const hora = (dt) => {
-  const d = new Date(dt);
+  const d = new Date(String(dt || "").replace(" ", "T"));
   return isNaN(d) ? "" : d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 };
+
+// Texto que vem do banco (nome, endereço) e entra em HTML de popup do Leaflet
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const linkMaps = (end) =>
   `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(end)}`;
 const linkWaze = (end) =>
   `https://waze.com/ul?q=${encodeURIComponent(end)}&navigate=yes`;
+
+// Rota com todas as paradas no Google Maps (sem origem = posição atual do aparelho).
+// O Google aceita destino + até 9 paradas intermediárias.
+const linkRotaGoogle = (pinsOrdenados) => {
+  const pts = pinsOrdenados.slice(0, 10);
+  if (pts.length === 0) return null;
+  const destino = pts[pts.length - 1];
+  const paradas = pts.slice(0, -1).map((p) => `${p.latitude},${p.longitude}`).join("|");
+  return (
+    `https://www.google.com/maps/dir/?api=1&destination=${destino.latitude},${destino.longitude}` +
+    `&travelmode=driving${paradas ? `&waypoints=${encodeURIComponent(paradas)}` : ""}`
+  );
+};
 
 const linkWhats = (fone, nome) => {
   let d = String(fone || "").replace(/\D/g, "");
@@ -41,6 +66,24 @@ const statusLabel = (s) => {
   return map[s] || s;
 };
 
+// GeoJSON [lng, lat] -> Leaflet [lat, lng]
+const paraLatLng = (geometry) =>
+  (geometry?.coordinates || []).map(([lng, lat]) => [lat, lng]);
+
+const mesmoConteudo = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const ESRI_IMAGEM = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const ESRI_RUAS = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
+const OSM = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+// Esri só tem imagem até ~z17 em cidades menores: acima disso o tile vira "Map data not yet available".
+// Por isso o tile nativo para em 17 (o Leaflet só amplia a imagem) e o enquadramento nunca passa de 17.
+const ZOOM_NATIVO = 17;
+const ZOOM_MAX_ENQUADRAR = 17;
+
+/* ------------------------------------------------------------------ */
+/* Componente                                                          */
+/* ------------------------------------------------------------------ */
 export default function MotoboyEntregasMapa() {
   const [params, setParams] = useSearchParams();
   const abaUrl = params.get("aba") === "concluidas" ? "concluidas" : "andamento";
@@ -51,11 +94,29 @@ export default function MotoboyEntregasMapa() {
   const [carregando, setCarregando] = useState(true);
   const [atualizando, setAtualizando] = useState(false);
   const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
   const [modoMapa, setModoMapa] = useState("satelite");
+  const [rotaSelId, setRotaSelId] = useState(null);
+  const [mapaPronto, setMapaPronto] = useState(false);
+  const [minhaPos, setMinhaPos] = useState(null);
+  const [localizando, setLocalizando] = useState(false);
 
-  const mapRef = useRef(null);           // instância do L.Map
-  const camadaRotaRef = useRef(null);    // L.LayerGroup das camadas
+  const mapRef = useRef(null);
   const divMapaRef = useRef(null);
+  const baseRef = useRef(null);          // tiles (satélite ou ruas)
+  const overlayRef = useRef(null);       // rotas + pins
+  const posLayerRef = useRef(null);      // bolinha "você está aqui"
+  const marcadoresRef = useRef(new Map());
+  const assinaturaRef = useRef(null);    // só reenquadra quando as entregas/rota mudam de verdade
+  const watchRef = useRef(null);
+  const primeiraPosRef = useRef(false);
+  const avisoTimer = useRef(null);
+
+  const mostrarAviso = useCallback((texto) => {
+    clearTimeout(avisoTimer.current);
+    setAviso(texto);
+    avisoTimer.current = setTimeout(() => setAviso(""), 6000);
+  }, []);
 
   // sincroniza aba com query string
   useEffect(() => {
@@ -66,6 +127,7 @@ export default function MotoboyEntregasMapa() {
     }, { replace: true });
   }, [aba, setParams]);
 
+  /* ---------------- dados ---------------- */
   const carregar = useCallback(async (silencioso = false) => {
     if (!silencioso) setAtualizando(true);
     try {
@@ -73,8 +135,10 @@ export default function MotoboyEntregasMapa() {
         getMinhasEntregasMotoboy("turno"),
         getRotaMapaMotoboy(),
       ]);
-      setEntregas(resEntregas?.data?.entregas || resEntregas?.data || []);
-      setRota(resRota?.data || null);
+      const lista = resEntregas?.data?.entregas || (Array.isArray(resEntregas?.data) ? resEntregas.data : []);
+      // só troca o estado se mudou: evita redesenhar o mapa (e fechar popup) a cada atualização automática
+      setEntregas((prev) => (mesmoConteudo(prev, lista) ? prev : lista));
+      setRota((prev) => (mesmoConteudo(prev, resRota?.data) ? prev : resRota?.data || null));
       setErro("");
     } catch (e) {
       if (!silencioso) {
@@ -89,129 +153,282 @@ export default function MotoboyEntregasMapa() {
   useEffect(() => {
     carregar();
     const t = setInterval(() => carregar(true), 30000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      clearTimeout(avisoTimer.current);
+    };
   }, [carregar]);
 
-  // monta/atualiza o mapa sempre que rota/entregas/modo mudarem
+  /* ---------------- valores derivados ---------------- */
+  const loja = useMemo(() => {
+    const e = rota?.estabelecimento;
+    if (!e || e.latitude == null || e.longitude == null) return null;
+    return { nome: e.nome, lat: Number(e.latitude), lng: Number(e.longitude) };
+  }, [rota]);
+
+  const pins = useMemo(
+    () => (rota?.pins || []).filter((p) => p?.latitude != null && p?.longitude != null),
+    [rota]
+  );
+
+  // Várias opções vindas do backend; se o backend for o antigo, monta uma só com a rota única.
+  const rotas = useMemo(() => {
+    if (Array.isArray(rota?.rotas) && rota.rotas.length > 0) return rota.rotas;
+    if (pins.length > 0 && rota?.geometry?.coordinates?.length) {
+      return [{
+        id: "rapida",
+        titulo: "Melhor rota",
+        descricao: "",
+        ordem: pins.map((p) => p.id_pedido),
+        paradas: [],
+        geometry: rota.geometry,
+        distancia_km: rota.distancia_km,
+        duracao_min: rota.duracao_min,
+      }];
+    }
+    return [];
+  }, [rota, pins]);
+
+  const rotaAtiva = useMemo(
+    () => rotas.find((r) => r.id === rotaSelId) || rotas[0] || null,
+    [rotas, rotaSelId]
+  );
+
+  // pins na ordem da rota escolhida (os que não entraram na rota vão no fim)
+  const pinsOrdenados = useMemo(() => {
+    if (!rotaAtiva) return pins;
+    const porId = new Map(pins.map((p) => [p.id_pedido, p]));
+    const ordenados = rotaAtiva.ordem.map((id) => porId.get(id)).filter(Boolean);
+    const usados = new Set(ordenados.map((p) => p.id_pedido));
+    return [...ordenados, ...pins.filter((p) => !usados.has(p.id_pedido))];
+  }, [pins, rotaAtiva]);
+
+  const paradaPorPedido = useMemo(() => {
+    const m = new Map();
+    pinsOrdenados.forEach((p, i) => m.set(p.id_pedido, i + 1));
+    return m;
+  }, [pinsOrdenados]);
+
+  const etaPorPedido = useMemo(() => {
+    const m = new Map();
+    (rotaAtiva?.paradas || []).forEach((p) => m.set(p.id_pedido, p.duracao_min_acum));
+    return m;
+  }, [rotaAtiva]);
+
+  /* ---------------- mapa: criação ---------------- */
   useEffect(() => {
-    if (!divMapaRef.current) return;
+    if (carregando || !divMapaRef.current || mapRef.current) return;
 
-    // instancia uma vez
-    if (!mapRef.current) {
-      mapRef.current = L.map(divMapaRef.current, {
-        zoomControl: true,
-        attributionControl: true,
-      }).setView([-23.55, -46.63], 13);
-    }
-    const map = mapRef.current;
+    const map = L.map(divMapaRef.current, {
+      zoomControl: true,
+      attributionControl: true,
+      maxZoom: 19,
+    }).setView([-23.55, -46.63], 13);
+    mapRef.current = map;
+    setMapaPronto(true);
 
-    // limpa camadas antigas
-    if (camadaRotaRef.current) {
-      map.removeLayer(camadaRotaRef.current);
-      camadaRotaRef.current = null;
-    }
-    camadaRotaRef.current = L.layerGroup().addTo(map);
+    // o container nasce dentro de um layout flex: recalcula o tamanho depois de pintar
+    const t = setTimeout(() => map.invalidateSize(), 250);
+    const onResize = () => map.invalidateSize();
+    window.addEventListener("resize", onResize);
 
-    // tile layers
-    const satelite = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 19, attribution: "Esri World Imagery" }
-    );
-    const ruas = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 19, opacity: 0.75 }
-    );
-    const street = L.tileLayer(
-      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      { maxZoom: 19, attribution: "© OpenStreetMap" }
-    );
-
-    if (modoMapa === "satelite") {
-      satelite.addTo(camadaRotaRef.current);
-      ruas.addTo(camadaRotaRef.current);
-    } else {
-      street.addTo(camadaRotaRef.current);
-    }
-
-    // ✅ Acumula coordenadas válidas para o fitBounds (sem usar featureGroup.getBounds)
-    const pontosBounds = [];
-
-    // Ponto 0 — Lanchonete
-    const loja = rota?.estabelecimento;
-    if (loja?.latitude && loja?.longitude) {
-      const latLngLoja = [Number(loja.latitude), Number(loja.longitude)];
-      L.marker(latLngLoja, {
-        icon: L.divIcon({
-          className: "",
-          html: `<div style="background:#f59e0b;color:#000;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5)">
-            <svg viewBox="0 0 576 512" width="16" height="16" fill="currentColor"><path d="M547 273l-52-52c-4-4-8-6-13-6h-84l-42-42c-6-6-15-8-22-4l-32 16c-6 3-9 9-9 16v44c0 7 3 13 9 16l32 16c7 4 16 2 22-4l42-42h84c5 0 9-2 13-6l52-52c4-4 4-10 0-14zM32 176c-17 0-32 15-32 32v96c0 17 15 32 32 32h288c17 0 32-15 32-32v-96c0-17-15-32-32-32H32z"/></svg>
-          </div>`,
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        }),
-      }).addTo(camadaRotaRef.current).bindPopup(`<b>${loja.nome || "Lanchonete"}</b>`);
-      pontosBounds.push(latLngLoja);
-    }
-
-    // Pins numerados das entregas em andamento
-    const pins = rota?.pins || [];
-    pins.forEach((p, idx) => {
-      if (!p?.latitude || !p?.longitude) return;
-      const latLngPin = [Number(p.latitude), Number(p.longitude)];
-      L.marker(latLngPin, {
-        icon: L.divIcon({
-          className: "",
-          html: `<div style="background:#10b981;color:#03251c;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.6)">${idx + 1}</div>`,
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-        }),
-      }).addTo(camadaRotaRef.current).bindPopup(
-        `<b>#${idx + 1} — Pedido ${p.id_pedido || ""}</b><br/>${p.endereco || ""}`
-      );
-      pontosBounds.push(latLngPin);
-    });
-
-    // Polilinha real (OSRM geometry — GeoJSON coordinates são [lng, lat])
-    if (rota?.geometry?.coordinates?.length) {
-      const coords = rota.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-      L.polyline(coords, {
-        color: "#a3e635",
-        weight: 6,
-        opacity: 0.95,
-        lineCap: "round",
-        lineJoin: "round",
-      }).addTo(camadaRotaRef.current);
-      // adiciona os vértices da rota ao bounds (podem se estender além dos pins)
-      coords.forEach((c) => pontosBounds.push(c));
-    }
-
-    // ✅ Ajusta bounds usando L.latLngBounds direto do array de coordenadas
-    if (pontosBounds.length > 0) {
-      const bounds = L.latLngBounds(pontosBounds);
-      if (bounds.isValid()) {
-        map.fitBounds(bounds.pad(0.15));
-      }
-    }
-  }, [rota, entregas, modoMapa]);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [carregando]);
 
   useEffect(() => () => {
+    if (watchRef.current != null && navigator.geolocation) navigator.geolocation.clearWatch(watchRef.current);
     if (mapRef.current) {
       mapRef.current.remove();
       mapRef.current = null;
     }
   }, []);
 
-  // Aba concluídas = histórico; aba andamento = ativos
+  /* ---------------- mapa: base (satélite / ruas) ---------------- */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapaPronto || !map) return;
+    if (baseRef.current) map.removeLayer(baseRef.current);
+
+    const grupo = L.layerGroup();
+    if (modoMapa === "satelite") {
+      L.tileLayer(ESRI_IMAGEM, { maxZoom: 19, maxNativeZoom: ZOOM_NATIVO, attribution: "Esri World Imagery" }).addTo(grupo);
+      L.tileLayer(ESRI_RUAS, { maxZoom: 19, maxNativeZoom: ZOOM_NATIVO, opacity: 0.75 }).addTo(grupo);
+    } else {
+      L.tileLayer(OSM, { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(grupo);
+    }
+    grupo.addTo(map);
+    baseRef.current = grupo;
+  }, [modoMapa, mapaPronto]);
+
+  /* ---------------- mapa: enquadrar tudo ---------------- */
+  const enquadrar = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pontos = [];
+    if (loja) pontos.push([loja.lat, loja.lng]);
+    pinsOrdenados.forEach((p) => pontos.push([Number(p.latitude), Number(p.longitude)]));
+    paraLatLng(rotaAtiva?.geometry).forEach((c) => pontos.push(c));
+
+    if (pontos.length === 0) return;
+    if (pontos.length === 1) {
+      // um ponto só (ex.: sem entregas): fitBounds iria para o zoom máximo e o satélite fica sem imagem
+      map.setView(pontos[0], 15);
+      return;
+    }
+    const bounds = L.latLngBounds(pontos);
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: ZOOM_MAX_ENQUADRAR });
+    }
+  }, [loja, pinsOrdenados, rotaAtiva]);
+
+  /* ---------------- mapa: rotas + pins ---------------- */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapaPronto || !map) return;
+
+    if (overlayRef.current) map.removeLayer(overlayRef.current);
+    const grupo = L.layerGroup().addTo(map);
+    overlayRef.current = grupo;
+    marcadoresRef.current = new Map();
+
+    // opções que não estão selecionadas: traço fraco, só para comparar
+    rotas.forEach((r) => {
+      if (r.id === rotaAtiva?.id) return;
+      const c = paraLatLng(r.geometry);
+      if (c.length) {
+        L.polyline(c, {
+          color: "#cbd5e1", weight: 5, opacity: 0.55, dashArray: "4 10", lineCap: "round", interactive: false,
+        }).addTo(grupo);
+      }
+    });
+
+    // rota escolhida: borda escura + faixa verde + "cobrinha" de traços correndo
+    const coords = paraLatLng(rotaAtiva?.geometry);
+    if (coords.length) {
+      L.polyline(coords, { color: "#052e1f", weight: 11, opacity: 0.55, lineCap: "round", lineJoin: "round", interactive: false }).addTo(grupo);
+      L.polyline(coords, { color: "#10b981", weight: 7, opacity: 0.95, lineCap: "round", lineJoin: "round", interactive: false }).addTo(grupo);
+      L.polyline(coords, { color: "#ecfdf5", weight: 3, opacity: 0.95, className: "mbm-cobra", interactive: false }).addTo(grupo);
+    }
+
+    // lanchonete
+    if (loja) {
+      L.marker([loja.lat, loja.lng], {
+        icon: L.divIcon({ className: "mbm-loja", html: "<span>🍔</span>", iconSize: [36, 36], iconAnchor: [18, 18] }),
+        zIndexOffset: 500,
+      }).addTo(grupo).bindPopup(`<b>${esc(loja.nome || "Lanchonete")}</b>`);
+    }
+
+    // paradas numeradas na ordem da rota escolhida
+    pinsOrdenados.forEach((p, idx) => {
+      const n = idx + 1;
+      const eta = (rotaAtiva?.paradas || []).find((x) => x.id_pedido === p.id_pedido)?.duracao_min_acum;
+      const marker = L.marker([Number(p.latitude), Number(p.longitude)], {
+        icon: L.divIcon({
+          className: `mbm-pin ${n === 1 ? "proxima" : ""}`,
+          html: `<span>${n}</span>`,
+          iconSize: [32, 32],
+          iconAnchor: [16, 16],
+        }),
+        zIndexOffset: 1000 - n,
+      }).addTo(grupo);
+      marker.bindPopup(
+        `<b>Parada ${n} — Pedido ${esc(p.id_pedido)}</b><br/>${esc(p.nome_cliente)}<br/>${esc(p.endereco)}` +
+        (eta ? `<br/><small>Chegada estimada em ~${eta} min</small>` : "")
+      );
+      marcadoresRef.current.set(p.id_pedido, marker);
+    });
+
+    // enquadra só quando as entregas ou a opção de rota mudam; não briga com o zoom do motoboy
+    const assinatura = `${pinsOrdenados.map((p) => p.id_pedido).join(",")}|${rotaAtiva?.id || ""}|${loja ? "l" : ""}`;
+    if (assinatura !== assinaturaRef.current) {
+      assinaturaRef.current = assinatura;
+      enquadrar();
+    }
+  }, [mapaPronto, rotas, rotaAtiva, pinsOrdenados, loja, enquadrar]);
+
+  /* ---------------- mapa: minha posição ---------------- */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapaPronto || !map) return;
+    if (posLayerRef.current) {
+      map.removeLayer(posLayerRef.current);
+      posLayerRef.current = null;
+    }
+    if (minhaPos) {
+      posLayerRef.current = L.marker([minhaPos.lat, minhaPos.lng], {
+        icon: L.divIcon({ className: "mbm-eu", html: "<span></span>", iconSize: [20, 20], iconAnchor: [10, 10] }),
+        interactive: false,
+        zIndexOffset: 2000,
+      }).addTo(map);
+    }
+  }, [minhaPos, mapaPronto]);
+
+  const alternarMinhaPosicao = () => {
+    if (watchRef.current != null) {
+      navigator.geolocation.clearWatch(watchRef.current);
+      watchRef.current = null;
+      setMinhaPos(null);
+      setLocalizando(false);
+      return;
+    }
+    if (!navigator.geolocation) {
+      mostrarAviso("Este aparelho não permite localização.");
+      return;
+    }
+    setLocalizando(true);
+    primeiraPosRef.current = true;
+    watchRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setMinhaPos(p);
+        if (primeiraPosRef.current && mapRef.current) {
+          primeiraPosRef.current = false;
+          mapRef.current.flyTo([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 15));
+        }
+      },
+      () => {
+        mostrarAviso("Não foi possível pegar sua localização. Libere a permissão de localização no navegador.");
+        if (watchRef.current != null) navigator.geolocation.clearWatch(watchRef.current);
+        watchRef.current = null;
+        setMinhaPos(null);
+        setLocalizando(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
+    );
+  };
+
+  const focarPedido = (id) => {
+    const map = mapRef.current;
+    const marker = marcadoresRef.current.get(id);
+    if (!map || !marker) return;
+    divMapaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 16));
+    marker.openPopup();
+  };
+
+  /* ---------------- lista ---------------- */
   const listaPorAba = useMemo(() => {
     const ativos = entregas.filter((e) => !["F", "C"].includes(e.status));
     const finalizadas = entregas.filter((e) => ["F", "C"].includes(e.status));
-    return aba === "andamento" ? ativos : finalizadas;
-  }, [entregas, aba]);
+    if (aba !== "andamento") return finalizadas;
+    // entregas em andamento na mesma ordem da rota escolhida
+    return [...ativos].sort((a, b) => {
+      const pa = paradaPorPedido.get(a.id_pedido) ?? Infinity;
+      const pb = paradaPorPedido.get(b.id_pedido) ?? Infinity;
+      return pa - pb;
+    });
+  }, [entregas, aba, paradaPorPedido]);
 
   const totalAba = useMemo(
     () => listaPorAba.reduce((acc, e) => acc + Number(e.vl_entrega || 0), 0),
     [listaPorAba]
   );
+
+  const semLocalizacao = rota?.sem_localizacao || [];
+  const linkNavegar = linkRotaGoogle(pinsOrdenados);
 
   if (carregando) {
     return (
@@ -242,19 +459,56 @@ export default function MotoboyEntregasMapa() {
         </header>
 
         {erro && <div className="mb-erro-box">{erro}</div>}
+        {aviso && <div className="mb-aviso" role="status"><span>{aviso}</span></div>}
 
-        {/* Banner de distância / tempo */}
-        {rota?.distancia_km != null && (
+        {semLocalizacao.length > 0 && (
+          <div className="mb-aviso" role="status">
+            <span>
+              {semLocalizacao.length === 1
+                ? `O pedido #${semLocalizacao[0].id_pedido} não tem localização no mapa.`
+                : `${semLocalizacao.length} pedidos não têm localização no mapa: ${semLocalizacao.map((s) => `#${s.id_pedido}`).join(", ")}.`}{" "}
+              Use os botões Maps ou Waze do pedido.
+            </span>
+          </div>
+        )}
+
+        {/* Resumo da rota escolhida */}
+        {rotaAtiva && (
           <div className="mb-banner-rota">
             <div>
-              <FaRoute /> <b>Distância total:</b> {Number(rota.distancia_km).toFixed(2)} km
+              <FaRoute /> <b>Distância total:</b> {km(rotaAtiva.distancia_km)} km
             </div>
             <div>
-              <FaClock /> <b>Tempo estimado:</b> {Math.round(rota.duracao_min || 0)} min
+              <FaClock /> <b>Tempo estimado:</b> {Math.round(rotaAtiva.duracao_min || 0)} min
             </div>
             <div>
-              <FaStore /> <b>Entregas ativas:</b> {rota.pins?.length || 0}
+              <FaStore /> <b>Entregas ativas:</b> {pinsOrdenados.length}
             </div>
+          </div>
+        )}
+
+        {/* Opções de rota */}
+        {rotas.length > 1 && (
+          <div className="mbm-opcoes" role="radiogroup" aria-label="Opções de rota">
+            {rotas.map((r, i) => {
+              const ativa = r.id === rotaAtiva?.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={ativa}
+                  className={`mbm-opcao ${ativa ? "ativa" : ""}`}
+                  onClick={() => setRotaSelId(r.id)}
+                >
+                  <span className="mbm-opcao-n">{i + 1}</span>
+                  <span className="mbm-opcao-txt">
+                    <strong>{r.titulo}</strong>
+                    <span>{Math.round(r.duracao_min || 0)} min, {km(r.distancia_km)} km</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -277,7 +531,38 @@ export default function MotoboyEntregasMapa() {
               Ruas
             </button>
           </div>
+
+          <div className="mbm-acoes">
+            <button type="button" className="mbm-acao-mapa" onClick={enquadrar} aria-label="Ver todas as entregas no mapa" title="Ver tudo">
+              <FaExpand />
+            </button>
+            <button
+              type="button"
+              className={`mbm-acao-mapa ${localizando ? "ativo" : ""}`}
+              onClick={alternarMinhaPosicao}
+              aria-pressed={localizando}
+              aria-label="Mostrar minha posição"
+              title="Minha posição"
+            >
+              <FaLocationArrow />
+            </button>
+          </div>
+
+          {pinsOrdenados.length === 0 && (
+            <div className="mbm-vazio-mapa">Nenhuma entrega em andamento. O mapa mostra só a lanchonete.</div>
+          )}
         </div>
+
+        {linkNavegar && (
+          <>
+            <a className="mbm-nav" href={linkNavegar} target="_blank" rel="noopener noreferrer">
+              <FaDirections /> Navegar pela rota no Google Maps
+            </a>
+            {pinsOrdenados.length > 10 && (
+              <p className="mbm-nav-nota">O Google Maps aceita até 10 paradas: o botão leva só as 10 primeiras.</p>
+            )}
+          </>
+        )}
 
         {/* Abas internas */}
         <div className="mb-abas">
@@ -309,9 +594,17 @@ export default function MotoboyEntregasMapa() {
             {listaPorAba.map((e) => {
               const finalizada = ["F", "C"].includes(e.status);
               const zap = linkWhats(e.fone_cliente, e.nome_cliente);
+              const parada = !finalizada ? paradaPorPedido.get(e.id_pedido) : null;
+              const eta = !finalizada ? etaPorPedido.get(e.id_pedido) : null;
+              const temPin = !finalizada && marcadoresRef.current.has(e.id_pedido);
               return (
                 <li key={e.id_pedido} className={`mb-entrega ${finalizada ? "fim" : "andamento"}`}>
                   <div className="mb-entrega-topo">
+                    {parada && (
+                      <span className={`mbm-parada ${parada === 1 ? "proxima" : ""}`}>
+                        Parada {parada}{eta ? `, ~${eta} min` : ""}
+                      </span>
+                    )}
                     <span className="mb-pedido">Pedido #{e.id_pedido}</span>
                     <span className={`mb-badge ${finalizada ? "fim" : "andamento"}`}>
                       {statusLabel(e.status)}
@@ -321,6 +614,9 @@ export default function MotoboyEntregasMapa() {
 
                   <strong className="mb-cliente">{e.nome_cliente || "Cliente"}</strong>
                   {e.endereco_entrega && <p className="mb-endereco">{e.endereco_entrega}</p>}
+                  {!finalizada && !paradaPorPedido.has(e.id_pedido) && (
+                    <p className="mbm-sem-loc">Sem localização no mapa.</p>
+                  )}
 
                   <div className="mb-chips">
                     <span className="mb-chip taxa">Taxa {brl(e.vl_entrega)}</span>
@@ -330,6 +626,11 @@ export default function MotoboyEntregasMapa() {
                   </div>
 
                   <div className="mb-acoes">
+                    {parada && (
+                      <button type="button" className="mb-acao mbm-ver" onClick={() => focarPedido(e.id_pedido)} disabled={!temPin && !mapaPronto}>
+                        <FaMapMarkerAlt /> Ver no mapa
+                      </button>
+                    )}
                     {e.endereco_entrega && (
                       <>
                         <a className="mb-acao" href={linkMaps(e.endereco_entrega)} target="_blank" rel="noopener noreferrer">

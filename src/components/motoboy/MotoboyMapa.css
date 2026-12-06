@@ -1,0 +1,88 @@
+/* src/components/motoboy/MotoboyMapa.css
+   Estilos extras da tela "Entregas & Mapa" (prefixo mbm-). Não altera o Motoboy.css.
+   Importe DEPOIS do Motoboy.css. */
+
+/* ---------- seletor de rotas ---------- */
+.mbm-opcoes { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.mbm-opcoes::-webkit-scrollbar { display: none; }
+.mbm-opcao {
+  flex: 1 0 168px; display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 10px 12px; min-height: 56px; border-radius: 14px; cursor: pointer;
+  border: 1px solid var(--mb-line); background: var(--mb-card); color: var(--mb-txt); font: inherit;
+  transition: border-color .15s, background .15s;
+}
+.mbm-opcao.ativa { border-color: var(--mb-em); background: var(--mb-card-2); }
+.mbm-opcao:focus-visible { outline: 3px solid var(--mb-blue); outline-offset: 2px; }
+.mbm-opcao-n {
+  flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 800; font-size: .85rem; background: var(--mb-line); color: var(--mb-mut);
+}
+.mbm-opcao.ativa .mbm-opcao-n { background: var(--mb-em); color: #03251c; }
+.mbm-opcao-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mbm-opcao-txt strong { font-size: .9rem; }
+.mbm-opcao-txt span { color: var(--mb-mut); font-size: .78rem; }
+
+/* ---------- botões flutuantes no mapa ---------- */
+.mbm-acoes { position: absolute; top: 58px; right: 10px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
+.mbm-acao-mapa {
+  width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--mb-line); background: rgba(11, 18, 32, .88); color: var(--mb-txt);
+  backdrop-filter: blur(6px); font-size: 1rem;
+}
+.mbm-acao-mapa.ativo { background: var(--mb-blue); border-color: var(--mb-blue); color: #04202e; }
+.mbm-acao-mapa:focus-visible { outline: 3px solid var(--mb-blue); outline-offset: 2px; }
+.mbm-vazio-mapa {
+  position: absolute; left: 10px; bottom: 28px; z-index: 1000; max-width: calc(100% - 20px);
+  padding: 8px 12px; border-radius: 10px; font-size: .82rem; line-height: 1.35;
+  background: rgba(11, 18, 32, .9); border: 1px solid var(--mb-line); color: var(--mb-txt);
+}
+
+/* ---------- botão navegar ---------- */
+.mbm-nav {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px;
+  padding: 0 16px; border-radius: 12px; text-decoration: none; font-weight: 800; font-size: 1rem;
+  background: var(--mb-em); color: #04231a; border: 1px solid var(--mb-em);
+}
+.mbm-nav:active { transform: scale(.985); }
+.mbm-nav-nota { color: var(--mb-mut); font-size: .78rem; text-align: center; margin-top: -6px; }
+
+/* ---------- pins ---------- */
+.mbm-pin span, .mbm-loja span, .mbm-eu span {
+  width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; box-sizing: border-box;
+}
+.mbm-pin span {
+  background: #10b981; color: #03251c; font-weight: 800; font-size: .9rem;
+  border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+}
+.mbm-pin.proxima span { background: #f59e0b; color: #1c1200; font-size: 1rem; animation: mbm-pulso-pin 1.8s infinite; }
+.mbm-loja span {
+  background: #f59e0b; border: 3px solid #fff; font-size: 1.1rem; box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+}
+.mbm-eu span { background: #38bdf8; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(56, 189, 248, .3); animation: mbm-pulso-eu 2s infinite; }
+@keyframes mbm-pulso-pin {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, .7); }
+  70% { box-shadow: 0 0 0 12px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+@keyframes mbm-pulso-eu {
+  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, .6); }
+  70% { box-shadow: 0 0 0 14px rgba(56, 189, 248, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+}
+
+/* ---------- a "cobrinha": traços que correm ao longo da rota ---------- */
+.mbm-cobra { stroke-dasharray: 2 18; stroke-linecap: round; animation: mbm-cobra 1.1s linear infinite; }
+@keyframes mbm-cobra { to { stroke-dashoffset: -20; } }
+
+/* ---------- itens da lista com parada ---------- */
+.mbm-parada {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  font-size: .75rem; font-weight: 800; background: rgba(16, 185, 129, .16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, .45);
+}
+.mbm-parada.proxima { background: rgba(245, 158, 11, .16); color: #fcd34d; border-color: rgba(245, 158, 11, .45); }
+.mbm-sem-loc { color: #fcd34d; font-size: .82rem; }
+.mb-acao.mbm-ver { cursor: pointer; font: inherit; font-weight: 600; font-size: .9rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mbm-cobra, .mbm-pin.proxima span, .mbm-eu span { animation: none; }
+}
