@@ -10,11 +10,11 @@ export const criarZona = (zona) => api.post("/motoboy/zonas", zona);
 export const atualizarZona = (id, zona) => api.put(`/motoboy/zonas/${id}`, zona);
 export const excluirZona = (id) => api.delete(`/motoboy/zonas/${id}`);
 
-// Público (cardápio digital) - não precisa de token, mas o interceptor não atrapalha
+// Público (cardápio digital)
 export const calcularFrete = (slug, lat, lng) =>
   api.get(`/cardapio_digital/${slug}/frete`, { params: { lat, lng } });
 
-// Sugestões de endereço (autocomplete). lat/lng = centro para priorizar resultados próximos
+// Sugestões de endereço (autocomplete)
 export const buscarEndereco = (q, lat, lng) =>
   api.get("/geocode/buscar", { params: { q, lat, lng } });
 
@@ -25,6 +25,11 @@ export const alterarStatusMotoboy = (status_trabalho) =>
 export const atualizarChavePixMotoboy = (chave_pix) =>
   api.patch("/motoboy/chave-pix", { chave_pix });
 export const getMeusRepassesMotoboy = () => api.get("/motoboy/meus-repasses");
+
+// NOVAS ROTAS — Entregas & Mapa
+export const getMinhasEntregasMotoboy = (filtro = "turno") =>
+  api.get("/motoboy/minhas-entregas", { params: { filtro } });
+export const getRotaMapaMotoboy = () => api.get("/motoboy/rota-mapa");
 
 export default {
   getConfigMotoboy,
@@ -38,4 +43,6 @@ export default {
   alterarStatusMotoboy,
   atualizarChavePixMotoboy,
   getMeusRepassesMotoboy,
+  getMinhasEntregasMotoboy,
+  getRotaMapaMotoboy,
 };

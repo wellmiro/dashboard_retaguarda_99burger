@@ -1,7 +1,9 @@
 // src/components/motoboy/MotoboyHome.jsx
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { FaPowerOff, FaSyncAlt, FaMapMarkerAlt, FaWaze, FaWhatsapp } from "react-icons/fa";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  FaPowerOff, FaSyncAlt, FaMapMarkerAlt, FaWaze, FaWhatsapp, FaChevronRight,
+} from "react-icons/fa";
 import { getMeuPerfilMotoboy, alterarStatusMotoboy } from "../../api/Motoboy";
 import "./Motoboy.css";
 
@@ -33,6 +35,7 @@ const linkWhats = (fone) => {
 };
 
 export default function MotoboyHome() {
+  const navigate = useNavigate();
   const [dados, setDados] = useState(null);
   const [carregando, setCarregando] = useState(true);
   const [atualizando, setAtualizando] = useState(false);
@@ -65,7 +68,6 @@ export default function MotoboyHome() {
 
   useEffect(() => {
     carregar();
-    // atualiza sozinho a cada 30s para o motoboy ver pedidos novos sem tocar em nada
     const timer = setInterval(() => carregar(true), 30000);
     return () => {
       clearInterval(timer);
@@ -79,7 +81,7 @@ export default function MotoboyHome() {
     const novo = anterior === "online" ? "offline" : "online";
 
     setAlternando(true);
-    setDados((d) => ({ ...d, motorista: { ...d.motorista, status_trabalho: novo } })); // otimista
+    setDados((d) => ({ ...d, motorista: { ...d.motorista, status_trabalho: novo } }));
     try {
       const { data } = await alterarStatusMotoboy(novo);
       if (data?.aviso) mostrarToast("aviso", data.aviso);
@@ -111,10 +113,22 @@ export default function MotoboyHome() {
     );
   }
 
-  const { motorista, estabelecimento, turno, entregas = [] } = dados;
+  // 🔥 CORREÇÃO: aceita vários nomes possíveis para a lista de entregas
+  const { motorista, estabelecimento, turno } = dados;
+  const entregas =
+    dados.entregas ||
+    dados.entregas_turno ||
+    dados.pedidos_turno ||
+    turno?.entregas ||
+    turno?.pedidos ||
+    [];
+
   const online = motorista.status_trabalho === "online";
   const semPix = !String(motorista.chave_pix || "").trim();
   const moto = [motorista.modelo_moto, motorista.placa].filter(Boolean);
+
+  // navegação dos cards (delegação simples por query string)
+  const irPara = (aba) => navigate(`/motoboy-entregas?aba=${aba}`);
 
   return (
     <div className="mb-page">
@@ -161,23 +175,50 @@ export default function MotoboyHome() {
         )}
 
         <section className="mb-grid">
-          <div className="mb-card mb-num">
+          {/* Card 1 — concluídas */}
+          <button
+            type="button"
+            className="mb-card mb-num mb-clickable"
+            onClick={() => irPara("concluidas")}
+          >
             <span className="rotulo">Entregas concluídas</span>
             <span className="valor">{turno.qtd_entregas_concluidas}</span>
-          </div>
-          <div className="mb-card mb-num andamento">
+            <span className="mb-link-ver">Ver detalhes <FaChevronRight size={10} /></span>
+          </button>
+
+          {/* Card 2 — em andamento */}
+          <button
+            type="button"
+            className="mb-card mb-num andamento mb-clickable"
+            onClick={() => irPara("andamento")}
+          >
             <span className="rotulo">Em andamento</span>
             <span className="valor">{turno.qtd_entregas_andamento}</span>
-          </div>
-          <div className="mb-card mb-num">
+            <span className="mb-link-ver">Ver detalhes <FaChevronRight size={10} /></span>
+          </button>
+
+          {/* Card 3 — bruto */}
+          <button
+            type="button"
+            className="mb-card mb-num mb-clickable"
+            onClick={() => irPara("concluidas")}
+          >
             <span className="rotulo">Bruto</span>
             <span className="valor">{brl(turno.valor_bruto_turno)}</span>
-          </div>
-          <div className="mb-card mb-num destaque">
+            <span className="mb-link-ver">Extrato <FaChevronRight size={10} /></span>
+          </button>
+
+          {/* Card 4 — líquido */}
+          <button
+            type="button"
+            className="mb-card mb-num destaque mb-clickable"
+            onClick={() => navigate("/motoboy-repasses")}
+          >
             <span className="rotulo">Líquido a receber</span>
             <span className="valor">{brl(turno.valor_liquido_turno)}</span>
             <span className="nota">já descontados 2% ({brl(turno.valor_desconto_turno)})</span>
-          </div>
+            <span className="mb-link-ver">Ver repasses <FaChevronRight size={10} /></span>
+          </button>
         </section>
 
         <div className="mb-secao-topo">

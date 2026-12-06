@@ -3,7 +3,8 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   FaHome, FaStore, FaChartBar, FaCog, FaSignOutAlt,
   FaChevronDown, FaChevronLeft, FaChevronRight, FaBoxOpen,
-  FaCashRegister, FaBars, FaMotorcycle, FaWallet, FaRoute
+  FaCashRegister, FaBars, FaMotorcycle, FaWallet, FaRoute,
+  FaMapMarkedAlt
 } from "react-icons/fa";
 import "./Styles.css";
 
@@ -128,6 +129,7 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
             {isMotoboy && (
               <>
                 <li>{renderLink("/motoboy-inicio", <FaMotorcycle />, "Meu Turno & Entregas")}</li>
+                <li>{renderLink("/motoboy-entregas", <FaMapMarkedAlt />, "Entregas & Mapa")}</li>
                 <li>{renderLink("/motoboy-repasses", <FaWallet />, "Meus Repasses & Pix")}</li>
                 <li>{renderLink("/configurar-rotas", <FaRoute />, "Rotas e Taxas")}</li>
               </>

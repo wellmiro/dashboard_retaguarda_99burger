@@ -201,3 +201,4 @@
 @media (prefers-reduced-motion: reduce) {
   .mb-status.on, .mb-btn-atualizar.girando svg, .mb-toast { animation: none; }
 }
+
