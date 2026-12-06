@@ -3,17 +3,16 @@
    ========================================================= */
 
 :root {
-  /* Paleta Moderna Deep Slate */
-  --sidebar-bg: #0f172a;        /* Fundo ardósia sofisticado */
+  --sidebar-bg: #0f172a;
   --sidebar-border: rgba(255, 255, 255, 0.07);
   --sidebar-hover: rgba(255, 255, 255, 0.05);
-  --sidebar-active-bg: #10b981; /* Verde esmeralda vivo */
+  --sidebar-active-bg: #10b981;
   --sidebar-active-glow: rgba(16, 185, 129, 0.3);
-  
+
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --text-hover: #ffffff;
-  
+
   --header-height: 64px;
   --sidebar-w: 220px;           /* Casa exato com o App.css */
   --sidebar-w-collapsed: 70px;  /* Casa exato com o App.css */
@@ -26,7 +25,8 @@
   color: var(--text-main);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   position: fixed;
   left: 0;
   top: 0;
@@ -42,9 +42,15 @@
   width: var(--sidebar-w-collapsed);
 }
 
+/* Botão do menu mobile: escondido no desktop (o media query mostra) */
+.mobile-top-bar {
+  display: none;
+}
+
 /* --- HEADER & LOGO --- */
 .sidebar-header {
   height: var(--header-height);
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -58,6 +64,7 @@
   font-weight: 800;
   background: linear-gradient(135deg, #10b981 0%, #34d399 100%);
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
   letter-spacing: -0.5px;
   white-space: nowrap;
@@ -95,7 +102,8 @@
 
 /* --- NAVEGAÇÃO --- */
 .sidebar-nav {
-  flex-grow: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 16px 10px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -103,7 +111,6 @@
   flex-direction: column;
 }
 
-/* Scrollbar ultra-fina e discreta */
 .sidebar-nav::-webkit-scrollbar {
   width: 4px;
 }
@@ -112,13 +119,17 @@
   border-radius: 4px;
 }
 
-.sidebar-nav ul {
+/* Só a lista principal (o submenu tem regras próprias abaixo) */
+.sidebar-nav > ul {
   list-style: none;
   padding: 0;
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
 }
 
-.sidebar-nav ul > li {
+.sidebar-nav > ul > li {
   margin-bottom: 4px;
 }
 
@@ -136,6 +147,7 @@
   width: 100%;
   text-align: left;
   cursor: pointer;
+  text-decoration: none;
   transition: all 0.15s ease-in-out;
   box-sizing: border-box;
 }
@@ -226,19 +238,25 @@
   display: none;
 }
 
-/* --- SUBMENU MODERNO (LINHA VERTICAL GUIA) --- */
-.submenu {
+/* --- SUBMENU (LINHA VERTICAL GUIA) ---
+   Seletor com .sidebar-nav para não perder para a especificidade das regras da nav */
+.sidebar-nav .submenu {
   list-style: none;
   padding: 0;
   margin: 4px 0 6px 20px;
-  border-left: 1px solid rgba(255, 255, 255, 0.1); /* Linha elegante estilo Stripe */
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
   max-height: 0;
   overflow: hidden;
   transition: max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.submenu.open {
-  max-height: 300px;
+.sidebar-nav .submenu.open {
+  max-height: 400px;
+}
+
+/* Colapsada: submenu não faz sentido (itens sem ícone ficariam invisíveis) */
+.sidebar.collapsed .submenu {
+  display: none;
 }
 
 .submenu li .mobile-link {
@@ -246,6 +264,8 @@
   font-size: 0.825rem;
   color: #94a3b8;
   border-radius: 0 6px 6px 0;
+  border-left: 2px solid transparent; /* evita o "pulo" de 2px no item ativo */
+  margin-left: -1px;
 }
 
 .submenu li .mobile-link:hover {
@@ -258,17 +278,12 @@
   color: #34d399 !important;
   font-weight: 600;
   box-shadow: none;
-  border-left: 2px solid #10b981;
-}
-
-.submenu li .mobile-link .icon {
-  font-size: 0.95rem;
-  min-width: 24px;
+  border-left-color: #10b981;
 }
 
 /* --- SEÇÃO LOGOUT --- */
 .logout-section {
-  margin-top: auto; /* Empurra pro final da sidebar */
+  margin-top: auto; /* agora funciona: o ul principal é flex column */
   padding-top: 16px;
   border-top: 1px solid var(--sidebar-border);
 }
@@ -341,6 +356,24 @@
   .sidebar-header .logo-text {
     opacity: 1 !important;
     width: auto !important;
+  }
+
+  /* No celular o estado "colapsado" do desktop não vale: mostra tudo normal */
+  .sidebar.collapsed .text {
+    display: block;
+  }
+  .sidebar.collapsed .icon {
+    min-width: 30px;
+  }
+  .sidebar.collapsed .arrow {
+    display: block;
+  }
+  .sidebar.collapsed .submenu {
+    display: block;
+  }
+  .sidebar.collapsed .logout-link {
+    padding: 10px 12px;
+    justify-content: flex-start;
   }
 
   .sidebar-overlay {

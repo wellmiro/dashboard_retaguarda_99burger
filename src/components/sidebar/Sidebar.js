@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   FaHome, FaStore, FaChartBar, FaCog, FaSignOutAlt,
   FaChevronDown, FaChevronLeft, FaChevronRight, FaBoxOpen,
-  FaCashRegister, FaBars, FaMotorcycle
+  FaCashRegister, FaBars, FaMotorcycle, FaWallet, FaRoute
 } from "react-icons/fa";
 import "./Styles.css";
 
@@ -46,7 +46,7 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
     const isActive = location.pathname === to;
     return (
       <Link to={to} className={`mobile-link ${isActive ? "active" : ""}`}>
-        <span className="icon">{icon}</span>
+        {icon && <span className="icon">{icon}</span>}
         <span className="text">{text}</span>
       </Link>
     );
@@ -54,7 +54,8 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
 
   return (
     <>
-      <div className="mobile-top-bar" style={{ display: window.innerWidth <= 768 ? "block" : "none" }}>
+      {/* a visibilidade é controlada só pelo CSS (media query) */}
+      <div className="mobile-top-bar">
         <button className="mobile-toggle-btn" onClick={() => setMobileOpen(true)}>
           <FaBars />
         </button>
@@ -125,7 +126,11 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
             )}
 
             {isMotoboy && (
-              <li>{renderLink("/configurar-rotas", <FaMotorcycle />, "Rotas e Taxas")}</li>
+              <>
+                <li>{renderLink("/motoboy-inicio", <FaMotorcycle />, "Meu Turno & Entregas")}</li>
+                <li>{renderLink("/motoboy-repasses", <FaWallet />, "Meus Repasses & Pix")}</li>
+                <li>{renderLink("/configurar-rotas", <FaRoute />, "Rotas e Taxas")}</li>
+              </>
             )}
 
             <li className="logout-section">
