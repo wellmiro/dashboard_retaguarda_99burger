@@ -13,6 +13,9 @@ import Estoque from "./components/relatorios/estoque/Estoque";
 import ProdutoEstoque from "./components/produto_estoque/ProdutoEstoque";
 import Integracoes from "./components/integracoes/Integracoes";
 import ConfigRotasMotoboy from "./components/motoboy/ConfigRotasMotoboy";
+// AJUSTE os caminhos abaixo se os arquivos estiverem em outra pasta
+import MotoboyHome from "./components/motoboy/MotoboyHome";
+import MotoboyRepasses from "./components/motoboy/MotoboyRepasses";
 import "./App.css";
 
 function App() {
@@ -51,8 +54,10 @@ function App() {
                       </>
                     ) : isMotoboy ? (
                       <>
+                        <Route path="/motoboy-inicio" element={<MotoboyHome />} />
+                        <Route path="/motoboy-repasses" element={<MotoboyRepasses />} />
                         <Route path="/configurar-rotas" element={<ConfigRotasMotoboy />} />
-                        <Route path="*" element={<Navigate to="/configurar-rotas" />} />
+                        <Route path="*" element={<Navigate to="/motoboy-inicio" />} />
                       </>
                     ) : (
                       <>
