@@ -21,7 +21,9 @@ function Login({ onLoginSuccess }) {
     if (!senha) { setCarregando(false); return setErroSenha("Preencha a senha"); }
 
     try {
-      const usuario = await loginUsuario(email, senha);
+      const resp = await loginUsuario(email, senha);
+      // loginUsuario pode devolver o JSON direto ou a resposta do axios ({ data })
+      const usuario = resp && resp.id_usuario ? resp : resp && resp.data;
 
       if (usuario && usuario.id_usuario) {
         const funcaoAtual = (usuario.funcao || "geral").trim().toLowerCase();
@@ -36,8 +38,17 @@ function Login({ onLoginSuccess }) {
 
         if (onLoginSuccess) { onLoginSuccess(); }
 
-        const destinos = { cozinha: "/produto-estoque", motoboy: "/motoboy-inicio" };
-        const destino = destinos[funcaoAtual] || "/inicio";
+        // Atendente cai direto no pagamento do motoboy (nunca em /inicio nem /motoboy-inicio)
+        const destinos = {
+          cozinha: "/produto-estoque",
+          motoboy: "/motoboy-inicio",
+          atendente: "/pagar-motoboy",
+        };
+        const rotaServidor =
+          typeof usuario.rota_inicial === "string" && usuario.rota_inicial.startsWith("/")
+            ? usuario.rota_inicial
+            : null;
+        const destino = destinos[funcaoAtual] || rotaServidor || "/inicio";
         setTimeout(() => { navigate(destino); }, 200);
       } else {
         throw new Error("Dados de usuário inválidos");

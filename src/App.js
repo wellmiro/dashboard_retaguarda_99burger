@@ -31,6 +31,7 @@ function App() {
 
   const isCozinha = (funcao || "").trim().toLowerCase() === "cozinha";
   const isMotoboy = (funcao || "").trim().toLowerCase() === "motoboy";
+  const isAtendente = (funcao || "").trim().toLowerCase() === "atendente";
 
   return (
     <Router>
@@ -60,6 +61,13 @@ function App() {
                         <Route path="/motoboy-repasses" element={<MotoboyRepasses />} />
                         <Route path="/configurar-rotas" element={<ConfigRotasMotoboy />} />
                         <Route path="*" element={<Navigate to="/motoboy-inicio" />} />
+                      </>
+                    ) : isAtendente ? (
+                      <>
+                        {/* Atendente: só o cardápio e o pagamento do motoboy */}
+                        <Route path="/pagar-motoboy" element={<PagarMotoboy />} />
+                        <Route path="/produtos" element={<CadProdutos />} />
+                        <Route path="*" element={<Navigate to="/pagar-motoboy" replace />} />
                       </>
                     ) : (
                       <>

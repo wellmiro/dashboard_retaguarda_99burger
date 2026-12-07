@@ -7,6 +7,7 @@ import {
   getMotoboysPixStatus,
   marcarRepassePago,
   processarRepassesAgora,
+  getBotaoPagamentoMotoboy,
 } from "../../api/Api";
 import "./PagarMotoboy.css";
 
@@ -142,6 +143,11 @@ function AlertaPix({ motoboys }) {
 function PagarMotoboy() {
   const navigate = useNavigate();
 
+  // Atendente: tela enxuta (só QR Code + "Já paguei" + confirmação), sem relatório e sem ir para /inicio
+  const isAtendente =
+    (localStorage.getItem("funcao_usuario") || "").trim().toLowerCase() === "atendente";
+  const autoGerouRef = useRef(false);
+
   // Dados
   const [pendentes, setPendentes] = useState([]);
   const [pagos, setPagos] = useState([]);
@@ -210,9 +216,25 @@ function PagarMotoboy() {
 
   const carregarInicial = useCallback(async () => {
     setLoading(true);
-    await Promise.all([carregarPendentes(), carregarMotoboys()]);
+    const [lista] = await Promise.all([carregarPendentes(), carregarMotoboys()]);
+
+    // Atendente logo após o fechamento (ex.: 01:35, antes da rotina automática): se ainda não há repasse
+    // mas o servidor confirma loja fechada + turno encerrado + entregas sem repasse, gera o QR Code na hora.
+    // Só 1x por abertura da tela; se falhar, o botão "Gerar QR Code do turno" continua disponível.
+    if (isAtendente && Array.isArray(lista) && lista.length === 0 && !autoGerouRef.current) {
+      autoGerouRef.current = true;
+      try {
+        const res = await getBotaoPagamentoMotoboy();
+        if (res.data && res.data.exibir && Number(res.data.entregas_sem_repasse) > 0) {
+          await processarRepassesAgora();
+          await Promise.all([carregarPendentes(), carregarMotoboys()]);
+        }
+      } catch (err) {
+        console.error("Não foi possível gerar o repasse automaticamente:", err);
+      }
+    }
     setLoading(false);
-  }, [carregarPendentes, carregarMotoboys]);
+  }, [carregarPendentes, carregarMotoboys, isAtendente]);
 
   useEffect(() => {
     carregarInicial();
@@ -242,6 +264,7 @@ function PagarMotoboy() {
   }, [periodo, mesEscolhido, dataIni, dataFim, idMotorista]);
 
   useEffect(() => {
+    if (isAtendente) return undefined; // atendente não vê o relatório: nada de consulta ao histórico
     if (!consultaPagos.valido) {
       reqPagosRef.current += 1;
       setPagos([]);
@@ -267,7 +290,7 @@ function PagarMotoboy() {
       }
     }, 250); // pequena espera: digitar datas não dispara uma consulta por tecla
     return () => clearTimeout(t);
-  }, [consultaPagos, refreshKey]);
+  }, [consultaPagos, refreshKey, isAtendente]);
 
   /* ---------------- pagamento + confirmação ---------------- */
 
@@ -596,7 +619,7 @@ function PagarMotoboy() {
 
   /* ---------------- renderização ---------------- */
 
-  const mostrandoQr = pendentes.length > 0 && !verHistorico;
+  const mostrandoQr = pendentes.length > 0 && (isAtendente || !verHistorico);
 
   if (loading) {
     return (
@@ -626,6 +649,8 @@ function PagarMotoboy() {
           <p className="pm-dica">
             {concluido.restantes > 0
               ? `Ainda ${concluido.restantes === 1 ? "há 1 repasse pendente" : `há ${concluido.restantes} repasses pendentes`}: o próximo QR Code será exibido.`
+              : isAtendente
+              ? "Nenhum repasse pendente: está tudo pago."
               : "Nenhum repasse pendente: você verá o relatório já com este pagamento contabilizado."}
           </p>
 
@@ -664,9 +689,41 @@ function PagarMotoboy() {
         <div className="pm-card pm-card-estreito">
           <p className="pm-erro">{erro}</p>
           <div className="pm-acoes">
-            <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>Voltar ao início</button>
+            {!isAtendente && (
+              <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>Voltar ao início</button>
+            )}
             <button className="pm-btn pm-btn-pri" onClick={carregarInicial}>Tentar de novo</button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Atendente sem repasse na tela: só avisa e deixa gerar o QR Code do turno (sem relatório)
+  if (isAtendente && !mostrandoQr) {
+    return (
+      <div className="pagar-motoboy">
+        <h2 className="pm-titulo">Pagamento do motoboy</h2>
+
+        <AlertaPix motoboys={motoboysPix} />
+
+        <div className="pm-card pm-card-estreito">
+          {aguardando.entregas > 0 ? (
+            <p className="pm-info">
+              ⏳ {aguardando.entregas} {aguardando.entregas === 1 ? "entrega" : "entregas"} do turno ({moeda(aguardando.valor)} bruto) ainda sem QR Code. Toque em "Gerar QR Code do turno".
+            </p>
+          ) : (
+            <p className="pm-dica">
+              <strong>Nenhum repasse pendente.</strong> Não há motoboy para pagar agora.
+            </p>
+          )}
+
+          <button className="pm-btn pm-btn-pri pm-btn-gerar" onClick={gerarRepasseAgora} disabled={gerando}>
+            {gerando ? "Gerando..." : "Gerar QR Code do turno"}
+          </button>
+          {aviso && <p className="pm-aviso">{aviso}</p>}
+
+          <button className="pm-link" onClick={carregarInicial}>Atualizar</button>
         </div>
       </div>
     );
@@ -724,9 +781,11 @@ function PagarMotoboy() {
           )}
 
           <div className="pm-acoes">
-            <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")} disabled={salvando}>
-              Cancelar QR Code
-            </button>
+            {!isAtendente && (
+              <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")} disabled={salvando}>
+                Cancelar QR Code
+              </button>
+            )}
             <button
               className="pm-btn pm-btn-pri"
               onClick={jaPaguei}
@@ -736,9 +795,11 @@ function PagarMotoboy() {
             </button>
           </div>
 
-          <button className="pm-link" onClick={() => setVerHistorico(true)}>
-            Ver relatório dos dias pagos
-          </button>
+          {!isAtendente && (
+            <button className="pm-link" onClick={() => setVerHistorico(true)}>
+              Ver relatório dos dias pagos
+            </button>
+          )}
         </div>
       ) : (
         <div className="pm-card">

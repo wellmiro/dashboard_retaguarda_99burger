@@ -86,5 +86,7 @@ export const getRepassesPagos = (params = {}) => api.get("/motoboys/repasses-pag
 export const getMotoboysPixStatus = () => api.get("/motoboys/pix-status");
 // Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário)
 export const processarRepassesAgora = () => api.post("/motoboys/processar-repasses", {});
+// Loja fechada + turno sem pedido aberto + pagamento pendente? (mesma checagem do botão do PDV Delphi)
+export const getBotaoPagamentoMotoboy = () => api.get("/motoboys/botao-pagamento");
 
 export default api;

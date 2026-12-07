@@ -17,6 +17,7 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
   const funcaoUsuario = (localStorage.getItem("funcao_usuario") || "").trim().toLowerCase();
   const isCozinha = funcaoUsuario === "cozinha";
   const isMotoboy = funcaoUsuario === "motoboy";
+  const isAtendente = funcaoUsuario === "atendente";
 
   useEffect(() => {
     setMobileOpen(false);
@@ -77,7 +78,7 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
 
         <nav className="sidebar-nav">
           <ul>
-            {!isCozinha && !isMotoboy && (
+            {!isCozinha && !isMotoboy && !isAtendente && (
               <>
                 <li>{renderLink("/inicio", <FaHome />, "Início")}</li>
 
@@ -123,6 +124,13 @@ function Sidebar({ isCollapsed, setIsCollapsed }) {
                 <li>{renderLink("/produto-estoque", <FaBoxOpen />, "Produtos / Estoque")}</li>
                 <li>{renderLink("/fechamento-caixa", <FaCashRegister />, "Fechamento de Caixa")}</li>
                 <li>{renderLink("/configuracoes", <FaCog />, "Configurações")}</li>
+              </>
+            )}
+
+            {isAtendente && (
+              <>
+                <li>{renderLink("/pagar-motoboy", <FaMotorcycle />, "Pagar Motoboy")}</li>
+                <li>{renderLink("/produtos", <FaStore />, "Cardápio / Produtos")}</li>
               </>
             )}
 
