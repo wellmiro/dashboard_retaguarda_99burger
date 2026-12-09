@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import api from "../../api/Api";
 import useRastreioMotoboy from "./useRastreioMotoboy";
+import "./Motoboy.css";
+
 
 function MotoboyHome({ onNavigate }) {
   const [online, setOnline] = useState(false);
