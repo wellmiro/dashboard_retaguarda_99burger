@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import api from "../../api/Api";
 import useRastreioMotoboy from "./useRastreioMotoboy";
 import "./Motoboy.css";
+import "./Style.css";
+
 
 
 function MotoboyHome({ onNavigate }) {
