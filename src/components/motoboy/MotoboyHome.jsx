@@ -2,9 +2,6 @@ import React, { useState, useEffect } from "react";
 import api from "../../api/Api";
 import useRastreioMotoboy from "./useRastreioMotoboy";
 import "./Motoboy.css";
-import "./Style.css";
-
-
 
 function MotoboyHome({ onNavigate }) {
   const [online, setOnline] = useState(false);
@@ -12,6 +9,8 @@ function MotoboyHome({ onNavigate }) {
   const [entregas, setEntregas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(false);
+  const [atualizando, setAtualizando] = useState(false);
+  const [erro, setErro] = useState("");
 
   const motoboy = JSON.parse(localStorage.getItem("motoboy") || "{}");
 
@@ -43,7 +42,8 @@ function MotoboyHome({ onNavigate }) {
     });
   };
 
-  const buscarDados = async () => {
+  const buscarDados = async (silencioso = false) => {
+    if (!silencioso) setAtualizando(true);
     try {
       const [resStatus, resEntregas] = await Promise.all([
         api.get("/motoboy/status"),
@@ -52,28 +52,32 @@ function MotoboyHome({ onNavigate }) {
       setOnline(!!resStatus.data?.online);
       setTurno(resStatus.data?.turno || null);
       setEntregas(Array.isArray(resEntregas.data) ? resEntregas.data : []);
+      setErro("");
     } catch (err) {
       console.error("Erro ao carregar dados do motoboy:", err);
+      setErro("Não foi possível atualizar os dados agora.");
     } finally {
       setLoading(false);
+      setAtualizando(false);
     }
   };
 
   useEffect(() => {
-    buscarDados();
-    const intervalo = setInterval(buscarDados, 20000);
+    buscarDados(true);
+    const intervalo = setInterval(() => buscarDados(true), 20000);
     return () => clearInterval(intervalo);
   }, []);
 
   const handleToggleOnline = async () => {
     setToggling(true);
+    setErro("");
     try {
       const novoStatus = !online;
       await api.post("/motoboy/status", { online: novoStatus });
       setOnline(novoStatus);
-      await buscarDados();
+      await buscarDados(true);
     } catch (err) {
-      alert(
+      setErro(
         err.response?.data?.error ||
           "Erro ao alterar status. Verifique o horário de funcionamento."
       );
@@ -87,7 +91,7 @@ function MotoboyHome({ onNavigate }) {
       await api.put(`/motoboy/entregas/${idPedido}/status`, {
         status: novoStatus,
       });
-      await buscarDados();
+      await buscarDados(true);
     } catch (err) {
       alert(err.response?.data?.error || "Erro ao atualizar entrega");
     }
@@ -103,7 +107,7 @@ function MotoboyHome({ onNavigate }) {
   const taxaSistema = bruto * 0.02;
   const liquido = bruto - taxaSistema;
 
-  const abrirMaps = (e) => {
+  const urlMaps = (e) => {
     const endereco = [e.rua, e.numero, e.bairro, e.cidade, e.estado]
       .filter(Boolean)
       .join(", ");
@@ -111,195 +115,236 @@ function MotoboyHome({ onNavigate }) {
       e.latitude && e.longitude
         ? e.latitude + "," + e.longitude
         : encodeURIComponent(endereco);
-    window.open(
-      "https://google.com" + destino,
-      "_blank"
-    );
+    return "https://google.com" + destino;
   };
 
-  const abrirWaze = (e) => {
+  const urlWaze = (e) => {
     const endereco = [e.rua, e.numero, e.bairro, e.cidade, e.estado]
       .filter(Boolean)
       .join(", ");
-    const url =
-      e.latitude && e.longitude
-        ? "https://waze.com" + e.latitude + "," + e.longitude + "&navigate=yes"
-        : "https://waze.com" + encodeURIComponent(endereco) + "&navigate=yes";
-    window.open(url, "_blank");
+    return e.latitude && e.longitude
+      ? "https://waze.com" + e.latitude + "," + e.longitude + "&navigate=yes"
+      : "https://waze.com" + encodeURIComponent(endereco) + "&navigate=yes";
   };
 
-  const abrirWhatsapp = (e) => {
+  const urlWhatsapp = (e) => {
     const fone = String(e.fone_cliente || "").replace(/\D/g, "");
-    if (!fone) {
-      alert("Telefone do cliente não cadastrado neste pedido.");
-      return;
-    }
+    if (!fone) return null;
     const numero = fone.startsWith("55") ? fone : "55" + fone;
-    window.open("https://wa.me" + numero, "_blank");
+    return "https://wa.me" + numero;
   };
 
   if (loading) {
-    return <div className="mb-loading">Carregando seu turno...</div>;
+    return (
+      <div className="mb-page">
+        <div className="mb-wrap">
+          <div className="mb-loading">Carregando seu turno...</div>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="mb-home">
-      <div className="mb-header">
-        <div>
-          <h2>Bom dia, {motoboy.nome || "Entregador"}</h2>
-          <span className="mb-sub">
-            {motoboy.modelo_moto || "Moto não cadastrada"}
-            {motoboy.placa_moto ? ` • ${motoboy.placa_moto}` : ""}
-          </span>
-        </div>
-        {turno?.estabelecimento && (
-          <span className="mb-loja-badge">{turno.estabelecimento}</span>
-        )}
-      </div>
-
-      {/* Card Status Online/Offline */}
-      <div className={`mb-status-card ${online ? "is-online" : "is-offline"}`}>
-        <div className="mb-status-info">
-          <div className="mb-status-dot-wrap">
-            <span className="mb-status-dot" />
-            <strong>{online ? "Você está Online" : "Offline"}</strong>
+    <div className="mb-page">
+      <div className="mb-wrap">
+        {/* Cabeçalho */}
+        <header className="mb-topo">
+          <div>
+            <h1>Olá, {motoboy.nome || "Entregador"}</h1>
+            <div className="mb-sub">
+              <span>{motoboy.modelo_moto || "Moto não cadastrada"}</span>
+              {motoboy.placa_moto && (
+                <span className="mb-placa">{motoboy.placa_moto}</span>
+              )}
+            </div>
+            {turno?.estabelecimento && (
+              <div className="mb-loja">{turno.estabelecimento}</div>
+            )}
           </div>
-          <p>
-            {online
-              ? "Pronto para receber entregas. Seu GPS está sendo atualizado."
-              : "Toque para ficar online."}
-          </p>
-          {turno?.horario_abertura && (
-            <small>
-              Turno de {String(turno.horario_abertura).slice(0, 5)} às{" "}
-              {String(turno.horario_fechamento).slice(0, 5)}
-            </small>
-          )}
-        </div>
+        </header>
+
+        {/* Botão Online / Offline */}
         <button
-          className={`mb-toggle-btn ${online ? "btn-off" : "btn-on"}`}
+          type="button"
+          className={`mb-status ${online ? "on" : "off"}`}
           onClick={handleToggleOnline}
           disabled={toggling}
         >
-          {toggling ? "..." : online ? "Ficar Offline" : "Ficar Online"}
+          <span className="mb-power">⏻</span>
+          <span className="mb-status-txt">
+            <strong>{online ? "Você está Online" : "Você está Offline"}</strong>
+            <span>
+              {toggling
+                ? "Atualizando status..."
+                : online
+                ? "GPS ativo • Toque para encerrar o turno"
+                : "Toque para ficar online e receber entregas"}
+            </span>
+          </span>
         </button>
-      </div>
 
-      {/* KPIs do Turno */}
-      <div className="mb-kpis">
-        <div className="mb-kpi-card">
-          <span className="mb-kpi-label">Entregas concluídas</span>
-          <strong className="mb-kpi-value">{concluidas.length}</strong>
-          <button
-            className="mb-kpi-link"
+        {erro && <div className="mb-erro-box">{erro}</div>}
+
+        {turno?.horario_abertura && (
+          <div className="mb-janela">
+            Turno de {String(turno.horario_abertura).slice(0, 5)} às{" "}
+            {String(turno.horario_fechamento).slice(0, 5)}
+          </div>
+        )}
+
+        {/* Cards de Números */}
+        <div className="mb-grid">
+          <div
+            className="mb-card mb-num"
             onClick={() => onNavigate && onNavigate("entregas")}
+            style={{ cursor: "pointer" }}
           >
-            Ver detalhes
-          </button>
-        </div>
+            <span className="rotulo">Entregas concluídas</span>
+            <span className="valor">{concluidas.length}</span>
+            <span className="nota">Ver detalhes →</span>
+          </div>
 
-        <div className="mb-kpi-card">
-          <span className="mb-kpi-label">Em andamento</span>
-          <strong className="mb-kpi-value mb-orange">{emAndamento.length}</strong>
-          <button
-            className="mb-kpi-link"
+          <div
+            className="mb-card mb-num andamento"
             onClick={() => onNavigate && onNavigate("entregas")}
+            style={{ cursor: "pointer" }}
           >
-            Ver detalhes
-          </button>
-        </div>
+            <span className="rotulo">Em andamento</span>
+            <span className="valor">{emAndamento.length}</span>
+            <span className="nota">Na rua agora</span>
+          </div>
 
-        <div className="mb-kpi-card">
-          <span className="mb-kpi-label">Bruto</span>
-          <strong className="mb-kpi-value">{formatarMoeda(bruto)}</strong>
-          <button
-            className="mb-kpi-link"
+          <div
+            className="mb-card mb-num"
             onClick={() => onNavigate && onNavigate("repasses")}
+            style={{ cursor: "pointer" }}
           >
-            Extrato
-          </button>
-        </div>
+            <span className="rotulo">Bruto do turno</span>
+            <span className="valor">{formatarMoeda(bruto)}</span>
+            <span className="nota">Ver extrato →</span>
+          </div>
 
-        <div className="mb-kpi-card mb-kpi-highlight">
-          <span className="mb-kpi-label">Líquido a receber</span>
-          <strong className="mb-kpi-value mb-green">
-            {formatarMoeda(liquido)}
-          </strong>
-          <small className="mb-kpi-hint">
-            já descontados 2% ({formatarMoeda(taxaSistema)})
-          </small>
-          <button
-            className="mb-kpi-link"
+          <div
+            className="mb-card mb-num destaque"
             onClick={() => onNavigate && onNavigate("repasses")}
+            style={{ cursor: "pointer" }}
           >
-            Ver repasses
-          </button>
+            <span className="rotulo">Líquido a receber</span>
+            <span className="valor">{formatarMoeda(liquido)}</span>
+            <span className="nota">
+              Descontados 2% ({formatarMoeda(taxaSistema)})
+            </span>
+          </div>
         </div>
-      </div>
 
-      {/* Lista de Entregas do Turno */}
-      <div className="mb-section">
-        <div className="mb-section-header">
-          <h3>Entregas do turno</h3>
-          <button className="mb-refresh-btn" onClick={buscarDados}>
-            Atualizar
+        {/* Lista de Entregas */}
+        <div className="mb-secao-topo">
+          <h2>Entregas do turno</h2>
+          <button
+            type="button"
+            className={`mb-btn-atualizar ${atualizando ? "girando" : ""}`}
+            onClick={() => buscarDados(false)}
+            disabled={atualizando}
+          >
+            <span>↻</span> Atualizar
           </button>
         </div>
 
         {entregas.length === 0 ? (
-          <div className="mb-empty">
+          <div className="mb-card mb-vazio">
             Nenhuma entrega vinculada a este turno ainda.
           </div>
         ) : (
-          <div className="mb-entregas-list">
+          <ul className="mb-lista">
             {entregas.map((e) => {
-              const endereco = [e.rua, e.numero, e.complemento, e.bairro, e.cidade]
+              const endereco = [
+                e.rua,
+                e.numero,
+                e.complemento,
+                e.bairro,
+                e.cidade,
+              ]
                 .filter(Boolean)
                 .join(", ");
               const finalizada = e.status === "F";
+              const zap = urlWhatsapp(e);
 
               return (
-                <div
+                <li
                   key={e.id_pedido}
-                  className={`mb-entrega-card ${finalizada ? "is-done" : ""}`}
+                  className={`mb-entrega ${finalizada ? "fim" : "andamento"}`}
                 >
-                  <div className="mb-entrega-top">
-                    <span className="mb-pedido-num">Pedido #{e.id_pedido}</span>
-                    <span className={`mb-badge ${finalizada ? "done" : "active"}`}>
+                  <div className="mb-entrega-topo">
+                    <span className="mb-pedido">Pedido #{e.id_pedido}</span>
+                    <span
+                      className={`mb-badge ${finalizada ? "fim" : "andamento"}`}
+                    >
                       {finalizada ? "Finalizada" : "Em entrega"}
                     </span>
                     <span className="mb-hora">{formatarHora(e.dt_pedido)}</span>
                   </div>
 
-                  <div className="mb-entrega-body">
-                    <div className="mb-cliente">{e.nome_cliente || "Cliente"}</div>
-                    {endereco && <div className="mb-endereco">{endereco}</div>}
-                    {e.referencia && (
-                      <div className="mb-ref">Ref: {e.referencia}</div>
+                  <strong className="mb-cliente">
+                    {e.nome_cliente || "Cliente"}
+                  </strong>
+
+                  {endereco && <div className="mb-endereco">{endereco}</div>}
+                  {e.referencia && (
+                    <div className="mb-endereco">Ref: {e.referencia}</div>
+                  )}
+
+                  <div className="mb-chips">
+                    <span className="mb-chip taxa">
+                      Taxa {formatarMoeda(e.vl_entrega)}
+                    </span>
+                    {e.forma_pagamento && (
+                      <span className="mb-chip">{e.forma_pagamento}</span>
                     )}
-                    <div className="mb-meta">
-                      <span>Taxa {formatarMoeda(e.vl_entrega)}</span>
-                      {e.forma_pagamento && <span>• {e.forma_pagamento}</span>}
-                      <span>• Total do pedido {formatarMoeda(e.vl_total)}</span>
-                    </div>
+                    <span className="mb-chip">
+                      Pedido {formatarMoeda(e.vl_total)}
+                    </span>
                   </div>
 
                   {!finalizada && (
-                    <div className="mb-entrega-actions">
-                      <button
-                        className="mb-act-btn maps"
-                        onClick={() => abrirMaps(e)}
+                    <div className="mb-acoes">
+                      <a
+                        href={urlMaps(e)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mb-acao"
                       >
                         Maps
-                      </button>
-                      <button
-                        className="mb-act-btn waze"
-                        onClick={() => abrirWaze(e)}
+                      </a>
+
+                      <a
+                        href={urlWaze(e)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mb-acao waze"
                       >
                         Waze
-                      </button>
+                      </a>
+
+                      {zap && (
+                        <a
+                          href={zap}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mb-acao zap"
+                        >
+                          WhatsApp
+                        </a>
+                      )}
+
                       <button
-                        className="mb-act-btn finish"
+                        type="button"
+                        className="mb-acao"
+                        style={{
+                          background: "#059669",
+                          borderColor: "#10b981",
+                          color: "#fff",
+                          cursor: "pointer",
+                        }}
                         onClick={() =>
                           handleAtualizarStatusEntrega(e.id_pedido, "F")
                         }
@@ -308,10 +353,10 @@ function MotoboyHome({ onNavigate }) {
                       </button>
                     </div>
                   )}
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
     </div>
@@ -319,4 +364,3 @@ function MotoboyHome({ onNavigate }) {
 }
 
 export default MotoboyHome;
-
