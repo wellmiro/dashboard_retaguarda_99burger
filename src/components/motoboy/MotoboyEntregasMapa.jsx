@@ -11,6 +11,7 @@ import {
   getMinhasEntregasMotoboy,
   getRotaMapaMotoboy,
 } from "../../api/Motoboy";
+import FinalizarEntrega from "./FinalizarEntrega";
 import "./Motoboy.css";
 import "./MotoboyMapa.css";
 
@@ -705,6 +706,10 @@ export default function MotoboyEntregasMapa() {
                       </a>
                     )}
                   </div>
+
+                  {!finalizada && (
+                    <FinalizarEntrega pedido={e} onFinalizado={() => carregar()} />
+                  )}
                 </li>
               );
             })}

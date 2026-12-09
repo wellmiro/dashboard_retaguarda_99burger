@@ -5,6 +5,7 @@ import { FaPowerOff, FaSyncAlt, FaMapMarkerAlt, FaWaze, FaWhatsapp } from "react
 import { getMeuPerfilMotoboy, alterarStatusMotoboy } from "../../api/Motoboy";
 import api from "../../api/Api";
 import useRastreioMotoboy from "./useRastreioMotoboy";
+import FinalizarEntrega from "./FinalizarEntrega";
 import "./Motoboy.css";
 
 const brl = (v) =>
@@ -24,10 +25,26 @@ const hora = (dt) => {
   return isNaN(d) ? "" : d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 };
 
-const linkMaps = (end) =>
-  "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(end);
-const linkWaze = (end) =>
-  "https://waze.com/ul?q=" + encodeURIComponent(end) + "&navigate=yes";
+const coordsValidas = (lat, lng) => {
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+  if (Math.abs(la) > 90 || Math.abs(ln) > 180 || (la === 0 && ln === 0)) return null;
+  return { lat: la, lng: ln };
+};
+
+// Localização resolvida pelo servidor; senão, o pino gravado em pedido.rota.
+// Nunca monta link pelo texto do endereço (pode cair em rua de mesmo nome em outra cidade).
+const coordsDoPedido = (e) => {
+  const c = e.localizacao && coordsValidas(e.localizacao.lat, e.localizacao.lng);
+  if (c) return c;
+  const m = String(e.rota || "").match(/[?&]q=(-?\d+(?:\.\d+)?)(?:%2C|,)\s*(-?\d+(?:\.\d+)?)/i);
+  return m ? coordsValidas(m[1], m[2]) : null;
+};
+
+const linkMaps = ({ lat, lng }) =>
+  `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+const linkWaze = ({ lat, lng }) => `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
 const linkWhats = (fone) => {
   let d = String(fone || "").replace(/\D/g, "");
   if (!d) return null;
@@ -175,23 +192,23 @@ export default function MotoboyHome() {
         )}
 
         <section className="mb-grid">
-          <div className="mb-card mb-num">
+          <Link className="mb-card mb-num mb-clickable" to="/motoboy-entregas?aba=concluidas" style={{ textDecoration: "none" }}>
             <span className="rotulo">Entregas concluídas</span>
             <span className="valor">{turno.qtd_entregas_concluidas}</span>
-          </div>
-          <div className="mb-card mb-num andamento">
+          </Link>
+          <Link className="mb-card mb-num andamento mb-clickable" to="/motoboy-entregas?aba=andamento" style={{ textDecoration: "none" }}>
             <span className="rotulo">Em andamento</span>
             <span className="valor">{turno.qtd_entregas_andamento}</span>
-          </div>
-          <div className="mb-card mb-num">
+          </Link>
+          <Link className="mb-card mb-num mb-clickable" to="/motoboy-entregas?aba=concluidas" style={{ textDecoration: "none" }}>
             <span className="rotulo">Bruto</span>
             <span className="valor">{brl(turno.valor_bruto_turno)}</span>
-          </div>
-          <div className="mb-card mb-num destaque">
+          </Link>
+          <Link className="mb-card mb-num destaque mb-clickable" to="/motoboy-repasses" style={{ textDecoration: "none" }}>
             <span className="rotulo">Líquido a receber</span>
             <span className="valor">{brl(turno.valor_liquido_turno)}</span>
             <span className="nota">já descontados 2% ({brl(turno.valor_desconto_turno)})</span>
-          </div>
+          </Link>
         </section>
 
         <div className="mb-secao-topo">
@@ -215,6 +232,7 @@ export default function MotoboyHome() {
             {entregas.map((e) => {
               const finalizada = e.status === "F";
               const zap = linkWhats(e.fone_cliente);
+              const coords = coordsDoPedido(e);
               return (
                 <li key={e.id_pedido} className={`mb-entrega ${finalizada ? "fim" : "andamento"}`}>
                   <div className="mb-entrega-topo">
@@ -234,24 +252,24 @@ export default function MotoboyHome() {
                     <span className="mb-chip">Pedido {brl(e.vl_total)}</span>
                   </div>
 
-                  {!finalizada && e.endereco_entrega && (
+                  {!finalizada && !coords && (
+                    <p className="mb-endereco">
+                      {e.localizacao?.aviso || "Sem localização no mapa. Confirme o endereço com o cliente."}
+                    </p>
+                  )}
+
+                  {!finalizada && (
                     <div className="mb-acoes">
-                      <a
-                        className="mb-acao"
-                        href={linkMaps(e.endereco_entrega)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <FaMapMarkerAlt /> Maps
-                      </a>
-                      <a
-                        className="mb-acao waze"
-                        href={linkWaze(e.endereco_entrega)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <FaWaze /> Waze
-                      </a>
+                      {coords && (
+                        <>
+                          <a className="mb-acao" href={linkMaps(coords)} target="_blank" rel="noopener noreferrer">
+                            <FaMapMarkerAlt /> Maps
+                          </a>
+                          <a className="mb-acao waze" href={linkWaze(coords)} target="_blank" rel="noopener noreferrer">
+                            <FaWaze /> Waze
+                          </a>
+                        </>
+                      )}
                       {zap && (
                         <a
                           className="mb-acao zap"
@@ -263,6 +281,16 @@ export default function MotoboyHome() {
                         </a>
                       )}
                     </div>
+                  )}
+
+                  {!finalizada && (
+                    <FinalizarEntrega
+                      pedido={e}
+                      onFinalizado={async () => {
+                        mostrarToast("ok", `Pedido #${e.id_pedido} finalizado.`);
+                        await carregar();
+                      }}
+                    />
                   )}
                 </li>
               );

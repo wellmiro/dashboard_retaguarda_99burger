@@ -22,14 +22,19 @@ export const buscarEndereco = (q, lat, lng) =>
 export const getMeuPerfilMotoboy = () => api.get("/motoboy/meu-perfil");
 export const alterarStatusMotoboy = (status_trabalho) =>
   api.patch("/motoboy/status", { status_trabalho });
-export const atualizarChavePixMotoboy = (chave_pix) =>
-  api.patch("/motoboy/chave-pix", { chave_pix });
+// tipo_chave é opcional: CPF | CELULAR | EMAIL | ALEATORIA (resolve a ambiguidade CPF x celular de 11 dígitos)
+export const atualizarChavePixMotoboy = (chave_pix, tipo_chave) =>
+  api.patch("/motoboy/chave-pix", { chave_pix, tipo_chave });
 export const getMeusRepassesMotoboy = () => api.get("/motoboy/meus-repasses");
 
 // NOVAS ROTAS — Entregas & Mapa
 export const getMinhasEntregasMotoboy = (filtro = "turno") =>
   api.get("/motoboy/minhas-entregas", { params: { filtro } });
 export const getRotaMapaMotoboy = () => api.get("/motoboy/rota-mapa");
+
+// Motoboy dá baixa na própria entrega
+export const finalizarEntregaMotoboy = (id_pedido) =>
+  api.patch(`/motoboy/entregas/${id_pedido}/finalizar`);
 
 export default {
   getConfigMotoboy,
@@ -45,4 +50,5 @@ export default {
   getMeusRepassesMotoboy,
   getMinhasEntregasMotoboy,
   getRotaMapaMotoboy,
+  finalizarEntregaMotoboy,
 };
