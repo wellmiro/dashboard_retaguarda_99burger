@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { getPedidos } from "../../../api/Pedidos";
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -22,7 +21,7 @@ ChartJS.register(
   ChartDataLabels
 );
 
-function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03:50" }) {
+function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03:50", dataEspecifica, pedidosIniciais = [] }) {
   const [barData, setBarData] = useState({
     labels: ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"],
     datasets: [
@@ -78,9 +77,7 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
   }, [horaFechamento]);
 
   useEffect(() => {
-    getPedidos()
-      .then((res) => {
-        const pedidos = Array.isArray(res.data) ? res.data : res.data?.pedidos || [];
+        const pedidos = pedidosIniciais;
         
         const faturamentoPorDiaNegocio = {};
         
@@ -119,6 +116,10 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
 
         const targetDate = new Date();
         if (filtro === "ontem") targetDate.setDate(targetDate.getDate() - 1);
+        if (filtro === "data_especifica" && dataEspecifica) {
+          const [a, m, d] = dataEspecifica.split("-").map(Number);
+          targetDate.setFullYear(a, m - 1, d);
+        }
         const targetChave = targetDate.toDateString();
 
         const formasMap = new Map();
@@ -150,9 +151,7 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
         const valoresObj = {};
         labels.forEach((lbl, i) => (valoresObj[lbl] = dataPizza[i]));
         setFormasValores(valoresObj);
-      })
-      .catch((err) => console.error("Erro ao buscar pedidos:", err));
-  }, [filtro, horaFechamento, getDataDeNegocio]); 
+  }, [filtro, dataEspecifica, pedidosIniciais, getDataDeNegocio]);
 
   const formatValue = (value) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -196,7 +195,7 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
       </div>
 
       <div className="grafico-container">
-        <h4>💳 Formas de Pagamento ({filtro === "hoje" ? "Hoje" : "Ontem"})</h4>
+        <h4>💳 Formas de Pagamento ({filtro === "hoje" ? "Hoje" : filtro === "ontem" ? "Ontem" : dataEspecifica?.split("-").reverse().join("/")})</h4>
         <div className="grafico-wrapper pie-chart">
           {formasData.labels.length > 0 ? (
             <>

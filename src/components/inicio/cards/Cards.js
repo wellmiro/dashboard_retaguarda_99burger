@@ -1,18 +1,15 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { getPedidos } from "../../../api/Pedidos";
 
 import "./Styles.css";
 
-function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechamento, setHoraFechamento }) {
+function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechamento, setHoraFechamento, dataEspecifica, setDataEspecifica, pedidosIniciais = [] }) {
   const navigate = useNavigate();
   const [pedidosDoDia, setPedidosDoDia] = useState(0);
   const [faturamentoDoDia, setFaturamentoDoDia] = useState(0);
   const [taxaEntrega, setTaxaEntrega] = useState(0);
   const [produtosVendidos, setProdutosVendidos] = useState(0);
   const [boletoAReceber, setBoletoAReceber] = useState(0);
-
-  const [dataEspecifica, setDataEspecifica] = useState(new Date().toISOString().split('T')[0]);
 
   const parseDataBR = (dt) => {
     if (!dt) return null;
@@ -49,9 +46,7 @@ function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechament
   }, [filtro, dataEspecifica, horaAbertura, horaFechamento]);
 
   useEffect(() => {
-    getPedidos()
-      .then((res) => {
-        const pedidos = Array.isArray(res.data) ? res.data : res.data?.pedidos || [];
+        const pedidos = pedidosIniciais;
         const { inicio, fim } = getIntervalo();
 
         const pedidosPeriodo = pedidos.filter((p) => {
@@ -95,9 +90,7 @@ function Cards({ filtro, setFiltro, horaAbertura, setHoraAbertura, horaFechament
           .filter((p) => String(p.forma_pagamento || "").toLowerCase() === "boleto")
           .reduce((acc, p) => acc + parseFloat(p.vl_total || p.valor_total || 0), 0);
         setBoletoAReceber(totalBoleto);
-      })
-      .catch((err) => console.error("Erro ao buscar pedidos:", err));
-  }, [getIntervalo]); // Dependência atualizada
+  }, [getIntervalo, pedidosIniciais]);
 
   const handleDateChange = (e) => {
     const novaData = e.target.value;

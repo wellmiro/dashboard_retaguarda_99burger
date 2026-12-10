@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { getPedidos } from '../../../api/Pedidos';
 import './Styles.css';
 
-function PedidosRecentes({ filtro = "hoje", horaAbertura = "17:00", horaFechamento = "03:50" }) {
+function PedidosRecentes({ filtro = "hoje", horaAbertura = "17:00", horaFechamento = "03:50", dataEspecifica, pedidosIniciais = [] }) {
   const [pedidos, setPedidos] = useState([]);
   const [expandido, setExpandido] = useState(false);
 
@@ -17,45 +16,32 @@ function PedidosRecentes({ filtro = "hoje", horaAbertura = "17:00", horaFechamen
 
   const getIntervalo = () => {
     const inicio = new Date();
-    const fim = new Date();
-
-    if (filtro === "hoje") {
-      const [hInicio, mInicio] = horaAbertura.split(':');
-      const [hFim, mFim] = horaFechamento.split(':');
-      inicio.setHours(parseInt(hInicio), parseInt(mInicio), 0, 0);
-      fim.setHours(parseInt(hFim), parseInt(mFim), 59, 999);
-      if (fim.getTime() <= inicio.getTime()) fim.setDate(fim.getDate() + 1);
-    } else if (filtro === "ontem") {
-      inicio.setDate(inicio.getDate() - 1);
-      fim.setDate(fim.getDate() - 1);
-      const [hInicio, mInicio] = horaAbertura.split(':');
-      const [hFim, mFim] = horaFechamento.split(':');
-      inicio.setHours(parseInt(hInicio), parseInt(mInicio), 0, 0);
-      fim.setHours(parseInt(hFim), parseInt(mFim), 59, 999);
-      if (fim.getTime() <= inicio.getTime()) fim.setDate(fim.getDate() + 1);
+    if (filtro === "ontem") inicio.setDate(inicio.getDate() - 1);
+    if (filtro === "data_especifica" && dataEspecifica) {
+      const [a, m, d] = dataEspecifica.split('-').map(Number);
+      inicio.setFullYear(a, m - 1, d);
     }
+    const fim = new Date(inicio);
+    const [hInicio, mInicio] = horaAbertura.split(':').map(Number);
+    const [hFim, mFim] = horaFechamento.split(':').map(Number);
+    inicio.setHours(hInicio, mInicio, 0, 0);
+    fim.setHours(hFim, mFim, 59, 999);
+    if (fim <= inicio) fim.setDate(fim.getDate() + 1);
     return { inicio, fim };
   };
 
   useEffect(() => {
-    getPedidos()
-      .then(res => {
-        // Linha corrigida para evitar erro se res.data não for array
-        const todosPedidos = Array.isArray(res.data) ? res.data : (res.data ? [res.data] : []);
-        const { inicio, fim } = getIntervalo();
+    const { inicio, fim } = getIntervalo();
 
-        const pedidosPeriodo = todosPedidos
-          .filter(p => {
-            const dt = parseData(p.dt_pedido || p.data_pedido);
-            if (!dt) return false;
-            return dt.getTime() >= inicio.getTime() && dt.getTime() <= fim.getTime();
-          })
-          .sort((a, b) => parseData(b.dt_pedido || b.data_pedido) - parseData(a.dt_pedido || a.data_pedido));
-
-        setPedidos(pedidosPeriodo);
+    const pedidosPeriodo = pedidosIniciais
+      .filter(p => {
+        const dt = parseData(p.dt_pedido || p.data_pedido);
+        return dt && dt >= inicio && dt <= fim;
       })
-      .catch(err => console.error('Erro ao buscar pedidos:', err));
-  }, [filtro, horaAbertura, horaFechamento]);
+      .sort((a, b) => parseData(b.dt_pedido || b.data_pedido) - parseData(a.dt_pedido || a.data_pedido));
+
+    setPedidos(pedidosPeriodo);
+  }, [filtro, horaAbertura, horaFechamento, dataEspecifica, pedidosIniciais]);
 
   const toggleExpandido = () => setExpandido(!expandido);
 
