@@ -117,6 +117,12 @@ const linkWhats = (fone, nome) => {
   return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
 };
 
+// Abre o WhatsApp do motoboy com o link para o cliente enviar o GPS
+const linkPedirLocalizacao = (zap, idPedido) =>
+  `${zap.split("?")[0]}?text=${encodeURIComponent(
+    `Olá! Sou o motoboy do seu pedido #${idPedido}. Toque no link para me enviar sua localização: https://cardapio-cliente.vercel.app/localizacao/${idPedido}`
+  )}`;
+
 const statusLabel = (s) => {
   const map = {
     P: "Pendente", A: "Aberto", F: "Finalizada", C: "Cancelado",
@@ -699,6 +705,11 @@ export default function MotoboyEntregasMapa() {
                           <FaWaze /> Waze
                         </a>
                       </>
+                    )}
+                    {!finalizada && zap && (
+                      <a className="mb-acao zap" href={linkPedirLocalizacao(zap, e.id_pedido)} target="_blank" rel="noopener noreferrer">
+                        <FaMapMarkerAlt /> Pedir localização
+                      </a>
                     )}
                     {zap && (
                       <a className="mb-acao zap" href={zap} target="_blank" rel="noopener noreferrer">
