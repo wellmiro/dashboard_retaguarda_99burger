@@ -77,14 +77,16 @@ export const getInsumos = () => api.get("/insumos");
 export const getHorariosEstabelecimento = () => api.get("/dashboard/estabelecimento");
 export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/estabelecimento/horarios", { horarios });
 
-// --- REPASSE AO MOTOBOY (BAIXA MANUAL) ---
+// --- REPASSE AO MOTOBOY (PAGAMENTO 100% AUTOMÁTICO: cobrança Pix do Mercado Pago + webhook) ---
+// Repasses aguardando pagamento, cada um com o QR Code / Copia e Cola da cobrança oficial do Mercado Pago.
 export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
-export const marcarRepassePago = (id) => api.post(`/motoboys/repasses/${id}/marcar-pago`);
+// Polling da tela (a cada 3 s): { status, pagamento_confirmado, repasse_concluido, mp_payment_id, expirado, ... }
+export const getStatusRepasseMotoboy = (id) => api.get(`/motoboys/repasses/${id}/status`);
 // Aceita filtros: { mes: "2026-12" } ou { data_inicio, data_fim }, { id_motorista }, { limite }
 export const getRepassesPagos = (params = {}) => api.get("/motoboys/repasses-pagos", { params });
 // Situação da chave Pix de cada motoboy + entregas ainda sem repasse (alerta do módulo financeiro)
 export const getMotoboysPixStatus = () => api.get("/motoboys/pix-status");
-// Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário)
+// Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário) e a cobrança Pix dele
 export const processarRepassesAgora = () => api.post("/motoboys/processar-repasses", {});
 // Loja fechada + turno sem pedido aberto + pagamento pendente? (mesma checagem do botão do PDV Delphi)
 export const getBotaoPagamentoMotoboy = () => api.get("/motoboys/botao-pagamento");

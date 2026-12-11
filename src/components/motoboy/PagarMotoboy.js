@@ -5,7 +5,7 @@ import {
   getRepassesPendentes,
   getRepassesPagos,
   getMotoboysPixStatus,
-  marcarRepassePago,
+  getStatusRepasseMotoboy,
   processarRepassesAgora,
   getBotaoPagamentoMotoboy,
 } from "../../api/Api";
@@ -15,7 +15,9 @@ import "./PagarMotoboy.css";
 /* Constantes e helpers                                                */
 /* ------------------------------------------------------------------ */
 
-const SEGUNDOS_ATUALIZACAO = 5; // contagem regressiva após "Já paguei"
+const SEGUNDOS_ATUALIZACAO = 5; // contagem regressiva após o pagamento confirmado
+const INTERVALO_POLLING_MS = 3000; // consulta o status do repasse enquanto o QR Code está na tela
+const LIMITE_ESPERA_ENVIO_S = 90; // quanto esperar o envio ao motoboy antes de seguir (o servidor continua tentando)
 const LIMITE_HISTORICO = 1000; // máximo de linhas pedidas ao servidor
 
 const MESES = [
@@ -158,7 +160,6 @@ function PagarMotoboy() {
   const [erro, setErro] = useState("");
   const [loadingPagos, setLoadingPagos] = useState(false);
   const [erroPagos, setErroPagos] = useState("");
-  const [salvando, setSalvando] = useState(false);
   const [copiado, setCopiado] = useState(false);
   const [verHistorico, setVerHistorico] = useState(false);
   const [gerando, setGerando] = useState(false);
@@ -166,7 +167,7 @@ function PagarMotoboy() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Confirmação pós-pagamento
-  const [concluido, setConcluido] = useState(null); // { valor, nome, dia, restantes }
+  const [concluido, setConcluido] = useState(null); // { idRepasse, valor, bruto, nome, dia, restantes, mpPaymentId, aguardandoEnvio, erroEnvio, inicioEspera }
   const [contagem, setContagem] = useState(SEGUNDOS_ATUALIZACAO);
   const [pausado, setPausado] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
@@ -187,6 +188,7 @@ function PagarMotoboy() {
   const [msgExport, setMsgExport] = useState("");
 
   const reqPagosRef = useRef(0);
+  const pendentesRef = useRef([]);
 
   /* ---------------- carregamento ---------------- */
 
@@ -296,6 +298,10 @@ function PagarMotoboy() {
 
   const repasse = pendentes[0];
 
+  useEffect(() => {
+    pendentesRef.current = pendentes;
+  }, [pendentes]);
+
   const copiar = async () => {
     try {
       await navigator.clipboard.writeText(repasse.pix_copia_e_cola);
@@ -306,29 +312,99 @@ function PagarMotoboy() {
     }
   };
 
-  const jaPaguei = async () => {
-    if (!window.confirm(`Confirmar que você já pagou ${moeda(repasse.valor_liquido)} ao motoboy?`)) {
-      return;
-    }
-    try {
-      setSalvando(true);
-      await marcarRepassePago(repasse.id_repasse);
-      const restantes = pendentes.filter((p) => p.id_repasse !== repasse.id_repasse);
-      setPendentes(restantes);
-      setPausado(false);
-      setContagem(SEGUNDOS_ATUALIZACAO);
-      setConcluido({
-        valor: repasse.valor_liquido,
-        nome: repasse.nome_motorista || "MOTOBOY",
-        dia: diaDoRepasse(repasse),
-        restantes: restantes.length,
-      });
-    } catch (err) {
-      alert(err.response?.data?.error || "Não foi possível marcar como pago.");
-    } finally {
-      setSalvando(false);
-    }
-  };
+  // Não existe baixa manual: enquanto o QR Code está na tela, consulta o status do repasse a cada 3 s.
+  // Quem confirma o pagamento é o webhook do Mercado Pago (no servidor); a tela só acompanha e avança sozinha.
+  const idRepasseAtual = repasse ? repasse.id_repasse : null;
+  const temCobranca = Boolean(repasse && repasse.pix_copia_e_cola);
+
+  useEffect(() => {
+    if (loading || concluido || !temCobranca || !(isAtendente || !verHistorico)) return undefined;
+
+    const id = idRepasseAtual;
+    let ativo = true;
+    let emConsulta = false;
+
+    const consultar = async () => {
+      if (emConsulta) return;
+      emConsulta = true;
+      try {
+        const res = await getStatusRepasseMotoboy(id);
+        if (!ativo) return;
+        const s = res.data || {};
+        if (s.pagamento_confirmado) {
+          ativo = false;
+          const atual = pendentesRef.current.find((p) => p.id_repasse === id) || {};
+          const restantes = pendentesRef.current.filter((p) => p.id_repasse !== id);
+          setPendentes(restantes);
+          setPausado(false);
+          setContagem(SEGUNDOS_ATUALIZACAO);
+          setConcluido({
+            idRepasse: id,
+            valor: Number(s.valor_liquido || atual.valor_liquido || 0),
+            bruto: Number(s.valor_bruto || atual.valor_bruto || 0),
+            nome: atual.nome_motorista || "MOTOBOY",
+            dia: diaDoRepasse(atual),
+            restantes: restantes.length,
+            mpPaymentId: s.mp_payment_id || "",
+            aguardandoEnvio: !s.repasse_concluido,
+            erroEnvio: "",
+            inicioEspera: Date.now(),
+          });
+        } else if (s.expirado) {
+          carregarPendentes(); // cobrança venceu: o servidor gera uma nova
+        }
+      } catch (err) {
+        console.error("Erro ao consultar o status do repasse:", err);
+      } finally {
+        emConsulta = false;
+      }
+    };
+
+    consultar();
+    const t = setInterval(consultar, INTERVALO_POLLING_MS);
+    return () => {
+      ativo = false;
+      clearInterval(t);
+    };
+  }, [loading, concluido, temCobranca, idRepasseAtual, isAtendente, verHistorico, carregarPendentes]);
+
+  // Tela verde já aberta: acompanha o envio do líquido ao motoboy até concluir (ou até o limite de espera)
+  const aguardandoEnvio = Boolean(concluido && concluido.aguardandoEnvio);
+  const idConcluido = concluido ? concluido.idRepasse : null;
+  const inicioEspera = concluido ? concluido.inicioEspera : 0;
+
+  useEffect(() => {
+    if (!aguardandoEnvio) return undefined;
+    let ativo = true;
+    let emConsulta = false;
+
+    const consultar = async () => {
+      if (emConsulta) return;
+      emConsulta = true;
+      try {
+        const res = await getStatusRepasseMotoboy(idConcluido);
+        if (!ativo) return;
+        const s = res.data || {};
+        if (s.repasse_concluido) {
+          setConcluido((c) => (c ? { ...c, aguardandoEnvio: false, erroEnvio: "" } : c));
+        } else if (Date.now() - inicioEspera > LIMITE_ESPERA_ENVIO_S * 1000) {
+          setConcluido((c) =>
+            c ? { ...c, aguardandoEnvio: false, erroEnvio: s.erro || "O envio ainda não foi concluído." } : c
+          );
+        }
+      } catch (err) {
+        console.error("Erro ao consultar o envio ao motoboy:", err);
+      } finally {
+        emConsulta = false;
+      }
+    };
+
+    const t = setInterval(consultar, INTERVALO_POLLING_MS);
+    return () => {
+      ativo = false;
+      clearInterval(t);
+    };
+  }, [aguardandoEnvio, idConcluido, inicioEspera]);
 
   // Recarrega a própria tela: próximo QR pendente, ou relatório já com o novo pagamento
   const atualizarAgora = useCallback(async () => {
@@ -356,7 +432,7 @@ function PagarMotoboy() {
   }, [concluido, atualizando, carregarPendentes, carregarMotoboys]);
 
   useEffect(() => {
-    if (!concluido || pausado || atualizando) return undefined;
+    if (!concluido || pausado || atualizando || concluido.aguardandoEnvio) return undefined;
     if (contagem <= 0) {
       atualizarAgora();
       return undefined;
@@ -641,11 +717,21 @@ function PagarMotoboy() {
               <path d="M14 27 l8 8 l16 -18" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
-          <h2 className="pm-concluido-titulo">Pagamento registrado!</h2>
+          <h2 className="pm-concluido-titulo">Pagamento confirmado!</h2>
           <p className="pm-concluido-texto">
-            <strong>{moeda(concluido.valor)}</strong> pago a <strong>{concluido.nome}</strong>
-            {concluido.dia ? ` (dia ${formatarDia(concluido.dia)})` : ""}.
+            <strong>{moeda(concluido.bruto)}</strong> recebido no Pix
+            {concluido.dia ? ` (repasse do dia ${formatarDia(concluido.dia)})` : ""}.
           </p>
+          <p className="pm-dica">
+            {concluido.aguardandoEnvio
+              ? `Enviando ${moeda(concluido.valor)} a ${concluido.nome} via Pix...`
+              : concluido.erroEnvio
+              ? `O envio a ${concluido.nome} ainda não foi concluído. O sistema tenta de novo sozinho; você não precisa fazer nada. (${concluido.erroEnvio})`
+              : `${moeda(concluido.valor)} enviados a ${concluido.nome} via Pix.`}
+          </p>
+          {concluido.mpPaymentId && (
+            <p className="pm-dica">Comprovante Mercado Pago nº {concluido.mpPaymentId}</p>
+          )}
           <p className="pm-dica">
             {concluido.restantes > 0
               ? `Ainda ${concluido.restantes === 1 ? "há 1 repasse pendente" : `há ${concluido.restantes} repasses pendentes`}: o próximo QR Code será exibido.`
@@ -664,6 +750,8 @@ function PagarMotoboy() {
             <span className="pm-timer-texto">
               {atualizando
                 ? "Atualizando..."
+                : concluido.aguardandoEnvio
+                ? "Aguardando o envio ao motoboy..."
                 : pausado
                 ? "Contagem pausada"
                 : `Atualizando em ${contagem}s...`}
@@ -755,10 +843,13 @@ function PagarMotoboy() {
               <strong>{qtdEntregas(repasse)}</strong>
             </div>
             <div>
-              <span className="pm-rotulo">Valor a pagar</span>
-              <strong className="pm-valor">{moeda(repasse.valor_liquido)}</strong>
+              <span className="pm-rotulo">Total do Pix</span>
+              <strong className="pm-valor">{moeda(repasse.valor_bruto)}</strong>
             </div>
           </div>
+          <p className="pm-dica">
+            Repasse ao motoboy {moeda(repasse.valor_liquido)} + comissão {moeda(repasse.valor_desconto)}
+          </p>
 
           {repasse.pix_copia_e_cola ? (
             <>
@@ -766,6 +857,9 @@ function PagarMotoboy() {
                 <QRCodeSVG value={repasse.pix_copia_e_cola} size={240} includeMargin />
               </div>
               <p className="pm-dica">Abra o app do seu banco, escolha Pix → Ler QR Code e pague.</p>
+              <p className="pm-info" role="status" aria-live="polite">
+                ⏳ Aguardando o pagamento. Esta tela confirma sozinha assim que o Mercado Pago aprovar o Pix.
+              </p>
               <div className="pm-copia">
                 <input readOnly value={repasse.pix_copia_e_cola} onFocus={(e) => e.target.select()} />
                 <button className="pm-btn pm-btn-sec" onClick={copiar}>
@@ -774,26 +868,24 @@ function PagarMotoboy() {
               </div>
             </>
           ) : (
-            <p className="pm-erro">
-              Não foi possível gerar o QR Code: a chave Pix do motoboy está inválida ou vazia.
-              Peça para ele corrigir em "Meus Repasses & Pix".
-            </p>
+            <>
+              <p className="pm-erro">
+                Não foi possível gerar a cobrança Pix do Mercado Pago agora
+                {repasse.erro_cobranca ? ` (${repasse.erro_cobranca})` : ""}.
+              </p>
+              <button className="pm-btn pm-btn-pri pm-btn-gerar" onClick={carregarInicial}>
+                Tentar de novo
+              </button>
+            </>
           )}
 
-          <div className="pm-acoes">
-            {!isAtendente && (
-              <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")} disabled={salvando}>
-                Cancelar QR Code
+          {!isAtendente && (
+            <div className="pm-acoes">
+              <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>
+                Voltar ao início
               </button>
-            )}
-            <button
-              className="pm-btn pm-btn-pri"
-              onClick={jaPaguei}
-              disabled={salvando || !repasse.pix_copia_e_cola}
-            >
-              {salvando ? "Salvando..." : "Já paguei"}
-            </button>
-          </div>
+            </div>
+          )}
 
           {!isAtendente && (
             <button className="pm-link" onClick={() => setVerHistorico(true)}>
