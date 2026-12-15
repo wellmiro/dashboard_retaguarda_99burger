@@ -10,6 +10,7 @@ import {
   getBotaoPagamentoMotoboy,
 } from "../../api/Api";
 import "./PagarMotoboy.css";
+import "./PagarMotoboyLista.css";
 
 /* ------------------------------------------------------------------ */
 /* Constantes e helpers                                                */
@@ -17,6 +18,7 @@ import "./PagarMotoboy.css";
 
 const SEGUNDOS_ATUALIZACAO = 5; // contagem regressiva após o pagamento confirmado
 const INTERVALO_POLLING_MS = 3000; // consulta o status do repasse enquanto o QR Code está na tela
+const INTERVALO_LISTA_MS = 15000; // atualiza a lista de pendentes em segundo plano
 const LIMITE_ESPERA_ENVIO_S = 90; // quanto esperar o envio ao motoboy antes de seguir (o servidor continua tentando)
 const LIMITE_HISTORICO = 1000; // máximo de linhas pedidas ao servidor
 
@@ -54,6 +56,12 @@ const formatarDataHora = (v) => {
 const qtdEntregas = (r) => Number(r.qtd_entregas ?? r.qtd_pedidos ?? 0);
 // dia_ref vem pronto do servidor (YYYY-MM-DD, sem deslocamento de fuso)
 const diaDoRepasse = (r) => r.dia_ref || r.data_turno || r.data_ref || r.criado_em;
+
+// Percentual de desconto realmente aplicado no repasse (ex.: 2)
+const pctDesconto = (r) => {
+  const bruto = Number(r.valor_bruto || 0);
+  return bruto > 0 ? (Number(r.valor_desconto || 0) / bruto) * 100 : 0;
+};
 
 const mesAtualYM = () => {
   const h = new Date();
@@ -115,14 +123,14 @@ function AlertaPix({ motoboys }) {
     <div className="pm-alerta" role="alert">
       <strong className="pm-alerta-titulo">
         ⚠️ {problemas.length === 1
-          ? "1 motoboy com problema na chave Pix"
-          : `${problemas.length} motoboys com problema na chave Pix`}
+          ? "1 motoboy sem conta Mercado Pago válida"
+          : `${problemas.length} motoboys sem conta Mercado Pago válida`}
       </strong>
       <ul className="pm-alerta-lista">
         {problemas.map((m) => (
           <li key={m.id_motorista}>
             <b>{m.nome}</b>{" "}
-            {m.chave_status === "SEM_CHAVE" ? "não cadastrou a chave Pix" : "tem uma chave Pix inválida"}
+            {m.chave_status === "SEM_CHAVE" ? "não conectou a conta Mercado Pago" : "está com a conta Mercado Pago com problema"}
             {m.entregas_sem_repasse > 0 && (
               <span className="pm-alerta-det">
                 {" "}— {m.entregas_sem_repasse} {m.entregas_sem_repasse === 1 ? "entrega aguardando" : "entregas aguardando"} ({moeda(m.valor_sem_repasse)} bruto)
@@ -132,7 +140,7 @@ function AlertaPix({ motoboys }) {
         ))}
       </ul>
       <p className="pm-alerta-dica">
-        Sem a chave o repasse não é gerado. Peça para o motoboy corrigir em "Meus Repasses &amp; Pix".
+        Sem a conta conectada o repasse não é gerado. Peça para o motoboy conectar o Mercado Pago em "Integrações".
       </p>
     </div>
   );
@@ -165,6 +173,7 @@ function PagarMotoboy() {
   const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [selecionadoId, setSelecionadoId] = useState(null); // repasse escolhido para pagar (QR Code aberto)
 
   // Confirmação pós-pagamento
   const [concluido, setConcluido] = useState(null); // { idRepasse, valor, bruto, nome, dia, restantes, mpPaymentId, aguardandoEnvio, erroEnvio, inicioEspera }
@@ -192,16 +201,16 @@ function PagarMotoboy() {
 
   /* ---------------- carregamento ---------------- */
 
-  const carregarPendentes = useCallback(async () => {
+  const carregarPendentes = useCallback(async (silencioso = false) => {
     try {
-      setErro("");
+      if (!silencioso) setErro("");
       const res = await getRepassesPendentes();
       const lista = Array.isArray(res.data) ? res.data : [];
       setPendentes(lista);
       return lista;
     } catch (err) {
       console.error("Erro ao carregar repasses:", err);
-      setErro(err.response?.data?.error || "Não foi possível carregar os repasses.");
+      if (!silencioso) setErro(err.response?.data?.error || "Não foi possível carregar os repasses.");
       return null;
     }
   }, []);
@@ -296,7 +305,62 @@ function PagarMotoboy() {
 
   /* ---------------- pagamento + confirmação ---------------- */
 
-  const repasse = pendentes[0];
+  const repasse = useMemo(
+    () => pendentes.find((p) => p.id_repasse === selecionadoId) || null,
+    [pendentes, selecionadoId]
+  );
+  const mostrandoPendentes = pendentes.length > 0 && (isAtendente || !verHistorico);
+
+  // Mais antigos primeiro: é o que o dono costuma querer quitar antes
+  const pendentesOrdenados = useMemo(
+    () =>
+      [...pendentes].sort((a, b) => {
+        const da = String(diaDoRepasse(a) || "").slice(0, 10);
+        const db = String(diaDoRepasse(b) || "").slice(0, 10);
+        if (da !== db) return da < db ? -1 : 1;
+        return Number(a.id_repasse) - Number(b.id_repasse);
+      }),
+    [pendentes]
+  );
+
+  const totaisPendentes = useMemo(
+    () =>
+      pendentes.reduce(
+        (acc, r) => ({
+          bruto: acc.bruto + Number(r.valor_bruto || 0),
+          liquido: acc.liquido + Number(r.valor_liquido || 0),
+        }),
+        { bruto: 0, liquido: 0 }
+      ),
+    [pendentes]
+  );
+
+  const abrirRepasse = (r) => {
+    setCopiado(false);
+    setAviso("");
+    setSelecionadoId(r.id_repasse);
+    if (!r.pix_copia_e_cola) carregarPendentes(true); // o servidor devolve a cobrança já gerada
+  };
+
+  const voltarParaLista = () => {
+    setSelecionadoId(null);
+    setCopiado(false);
+    carregarPendentes(true);
+  };
+
+  // Se o repasse escolhido sumiu da lista (pago por outra aba, cancelado...), volta para a lista
+  useEffect(() => {
+    if (selecionadoId !== null && !concluido && !pendentes.some((p) => p.id_repasse === selecionadoId)) {
+      setSelecionadoId(null);
+    }
+  }, [pendentes, selecionadoId, concluido]);
+
+  // Lista aberta (sem QR Code): mantém os pendentes em dia, sem piscar nem derrubar a tela em caso de falha
+  useEffect(() => {
+    if (loading || concluido || !mostrandoPendentes || repasse) return undefined;
+    const t = setInterval(() => carregarPendentes(true), INTERVALO_LISTA_MS);
+    return () => clearInterval(t);
+  }, [loading, concluido, mostrandoPendentes, repasse, carregarPendentes]);
 
   useEffect(() => {
     pendentesRef.current = pendentes;
@@ -336,6 +400,7 @@ function PagarMotoboy() {
           const atual = pendentesRef.current.find((p) => p.id_repasse === id) || {};
           const restantes = pendentesRef.current.filter((p) => p.id_repasse !== id);
           setPendentes(restantes);
+          setSelecionadoId(null);
           setPausado(false);
           setContagem(SEGUNDOS_ATUALIZACAO);
           setConcluido({
@@ -427,6 +492,7 @@ function PagarMotoboy() {
     await Promise.all([carregarPendentes(), carregarMotoboys()]);
     setRefreshKey((k) => k + 1);
     setVerHistorico(false);
+    setSelecionadoId(null);
     setConcluido(null);
     setAtualizando(false);
   }, [concluido, atualizando, carregarPendentes, carregarMotoboys]);
@@ -445,11 +511,12 @@ function PagarMotoboy() {
     try {
       setGerando(true);
       setAviso("");
+      setSelecionadoId(null);
       await processarRepassesAgora();
       const [listaPend] = await Promise.all([carregarPendentes(), carregarMotoboys()]);
       setRefreshKey((k) => k + 1);
       if (listaPend && listaPend.length > 0) {
-        setVerHistorico(false); // já mostra o QR Code do repasse gerado
+        setVerHistorico(false); // já mostra a lista com o repasse gerado
       } else if (listaPend) {
         setAviso("Nenhum repasse novo para gerar agora. Não há entregas do turno pendentes.");
       }
@@ -695,8 +762,6 @@ function PagarMotoboy() {
 
   /* ---------------- renderização ---------------- */
 
-  const mostrandoQr = pendentes.length > 0 && (isAtendente || !verHistorico);
-
   if (loading) {
     return (
       <div className="pagar-motoboy">
@@ -734,7 +799,7 @@ function PagarMotoboy() {
           )}
           <p className="pm-dica">
             {concluido.restantes > 0
-              ? `Ainda ${concluido.restantes === 1 ? "há 1 repasse pendente" : `há ${concluido.restantes} repasses pendentes`}: o próximo QR Code será exibido.`
+              ? `Ainda ${concluido.restantes === 1 ? "há 1 repasse pendente" : `há ${concluido.restantes} repasses pendentes`}: a lista será atualizada sem este repasse.`
               : isAtendente
               ? "Nenhum repasse pendente: está tudo pago."
               : "Nenhum repasse pendente: você verá o relatório já com este pagamento contabilizado."}
@@ -788,7 +853,7 @@ function PagarMotoboy() {
   }
 
   // Atendente sem repasse na tela: só avisa e deixa gerar o QR Code do turno (sem relatório)
-  if (isAtendente && !mostrandoQr) {
+  if (isAtendente && !mostrandoPendentes) {
     return (
       <div className="pagar-motoboy">
         <h2 className="pm-titulo">Pagamento do motoboy</h2>
@@ -798,7 +863,7 @@ function PagarMotoboy() {
         <div className="pm-card pm-card-estreito">
           {aguardando.entregas > 0 ? (
             <p className="pm-info">
-              ⏳ {aguardando.entregas} {aguardando.entregas === 1 ? "entrega" : "entregas"} do turno ({moeda(aguardando.valor)} bruto) ainda sem QR Code. Toque em "Gerar QR Code do turno".
+              ⏳ {aguardando.entregas} {aguardando.entregas === 1 ? "entrega" : "entregas"} do turno ({moeda(aguardando.valor)} bruto) ainda sem repasse gerado. Toque em "Gerar repasse do turno".
             </p>
           ) : (
             <p className="pm-dica">
@@ -807,7 +872,7 @@ function PagarMotoboy() {
           )}
 
           <button className="pm-btn pm-btn-pri pm-btn-gerar" onClick={gerarRepasseAgora} disabled={gerando}>
-            {gerando ? "Gerando..." : "Gerar QR Code do turno"}
+            {gerando ? "Gerando..." : "Gerar repasse do turno"}
           </button>
           {aviso && <p className="pm-aviso">{aviso}</p>}
 
@@ -823,11 +888,8 @@ function PagarMotoboy() {
 
       <AlertaPix motoboys={motoboysPix} />
 
-      {mostrandoQr ? (
+      {mostrandoPendentes && repasse ? (
         <div className="pm-card pm-card-estreito">
-          {pendentes.length > 1 && (
-            <p className="pm-contador">Repasse 1 de {pendentes.length} pendentes</p>
-          )}
 
           <div className="pm-resumo">
             <div>
@@ -879,6 +941,79 @@ function PagarMotoboy() {
             </>
           )}
 
+          <div className="pm-acoes">
+            <button className="pm-btn pm-btn-sec" onClick={voltarParaLista}>
+              ← Voltar para a lista
+            </button>
+          </div>
+
+          {!isAtendente && (
+            <button className="pm-link" onClick={() => setVerHistorico(true)}>
+              Ver relatório dos dias pagos
+            </button>
+          )}
+        </div>
+      ) : mostrandoPendentes ? (
+        <div className="pm-card pml-card">
+          <div className="pml-topo">
+            <div>
+              <span className="pm-rotulo">Repasses pendentes</span>
+              <strong className="pm-subtitulo">
+                {pendentes.length} {pendentes.length === 1 ? "repasse" : "repasses"} • {moeda(totaisPendentes.bruto)} no Pix
+              </strong>
+            </div>
+            {aguardando.entregas > 0 && (
+              <button className="pm-btn pm-btn-pri" onClick={gerarRepasseAgora} disabled={gerando}>
+                {gerando ? "Gerando..." : "Gerar repasse do turno"}
+              </button>
+            )}
+          </div>
+
+          {aguardando.entregas > 0 && (
+            <p className="pm-info">
+              ⏳ {aguardando.entregas} {aguardando.entregas === 1 ? "entrega aberta" : "entregas abertas"} ({moeda(aguardando.valor)} bruto) ainda sem repasse gerado.
+            </p>
+          )}
+          {aviso && <p className="pm-aviso">{aviso}</p>}
+
+          <p className="pm-dica">Escolha qual repasse pagar. O QR Code abre na hora e a tela confirma sozinha quando o Mercado Pago aprovar.</p>
+
+          <ul className="pml-lista">
+            {pendentesOrdenados.map((r) => (
+              <li key={r.id_repasse} className="pml-item">
+                <dl className="pml-grade">
+                  <div>
+                    <dt>Motoboy</dt>
+                    <dd>{r.nome_motorista || "MOTOBOY"}</dd>
+                  </div>
+                  <div>
+                    <dt>Data do turno</dt>
+                    <dd>{formatarDia(diaDoRepasse(r))}</dd>
+                  </div>
+                  <div>
+                    <dt>Qtd. de entregas</dt>
+                    <dd>{qtdEntregas(r)}</dd>
+                  </div>
+                  <div>
+                    <dt>Valor bruto</dt>
+                    <dd>{moeda(r.valor_bruto)}</dd>
+                  </div>
+                  <div>
+                    <dt>Desconto ({pctDesconto(r).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%)</dt>
+                    <dd>- {moeda(r.valor_desconto)}</dd>
+                  </div>
+                  <div className="pml-liquido">
+                    <dt>Valor líquido</dt>
+                    <dd>{moeda(r.valor_liquido)}</dd>
+                  </div>
+                </dl>
+                <button className="pm-btn pm-btn-pri pml-pagar" onClick={() => abrirRepasse(r)}>
+                  Pagar este repasse
+                </button>
+              </li>
+            ))}
+          </ul>
+
           {!isAtendente && (
             <div className="pm-acoes">
               <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>
@@ -904,7 +1039,7 @@ function PagarMotoboy() {
             <div className="pm-acoes-topo">
               {pendentes.length > 0 && (
                 <button className="pm-btn pm-btn-pri" onClick={() => setVerHistorico(false)}>
-                  Voltar ao QR Code
+                  Voltar aos pendentes
                 </button>
               )}
               <button className="pm-btn pm-btn-sec" onClick={() => navigate("/inicio")}>

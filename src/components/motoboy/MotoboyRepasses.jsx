@@ -1,15 +1,16 @@
 // src/components/motoboy/MotoboyRepasses.jsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  FaSyncAlt, FaKey, FaEye, FaEyeSlash, FaShareAlt, FaCopy, FaChevronDown,
+  FaSyncAlt, FaShareAlt, FaCopy, FaChevronDown,
   FaExclamationTriangle, FaWallet,
 } from "react-icons/fa";
 import {
   getMeuPerfilMotoboy,
   getMeusRepassesMotoboy,
   getMinhasEntregasMotoboy,
-  atualizarChavePixMotoboy,
 } from "../../api/Motoboy";
+import api from "../../api/Api";
 import "./Motoboy.css";
 import "./MotoboyRepasses.css";
 
@@ -21,7 +22,6 @@ const brl = (v) =>
 
 const cents = (v) => Math.round(Number(v || 0) * 100);
 const pad = (n) => String(n).padStart(2, "0");
-const onlyDigits = (s) => String(s || "").replace(/\D/g, "");
 
 // "YYYY-MM-DD" ou "YYYY-MM-DD HH:MM:SS" (sem fuso) => Date local, sem deslocar o dia.
 // Qualquer outro formato (ex.: ISO com Z) cai no new Date normal.
@@ -76,146 +76,13 @@ const dentroDoPeriodo = (key, periodo) => {
 };
 
 /* ------------------------------------------------------------------ */
-/* Chave Pix: tipos, máscara, validação                                */
+/* Conta Mercado Pago (vem da integração, não é mais digitada)         */
 /* ------------------------------------------------------------------ */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const TIPOS_PIX = [
-  { id: "CPF", rotulo: "CPF", inputMode: "numeric", placeholder: "000.000.000-00", dica: "Digite os 11 números do CPF." },
-  { id: "CELULAR", rotulo: "Celular", inputMode: "tel", placeholder: "(11) 91234-5678", dica: "Celular com DDD." },
-  { id: "EMAIL", rotulo: "E-mail", inputMode: "email", placeholder: "voce@email.com", dica: "O mesmo e-mail cadastrado como chave no seu banco." },
-  { id: "CNPJ", rotulo: "CNPJ", inputMode: "numeric", placeholder: "00.000.000/0000-00", dica: "Digite os 14 números do CNPJ." },
-  { id: "ALEATORIA", rotulo: "Aleatória", inputMode: "text", placeholder: "00000000-0000-0000-0000-000000000000", dica: "Copie a chave aleatória no app do seu banco e cole aqui." },
-];
-
-// O backend só conhece CPF | CELULAR | EMAIL | ALEATORIA. CNPJ vai sem tipo (14 dígitos é inequívoco).
-const TIPO_API = { CPF: "CPF", CELULAR: "CELULAR", EMAIL: "EMAIL", ALEATORIA: "ALEATORIA", CNPJ: undefined };
-
-const aplicarMascara = (digitos, modelo) => {
-  let out = "";
-  let i = 0;
-  for (const ch of modelo) {
-    if (i >= digitos.length) break;
-    out += ch === "#" ? digitos[i++] : ch;
-  }
-  return out;
+const lerStatusMp = (status, motorista) => {
+  const id = status?.mp_user_id || motorista?.mp_user_id || "";
+  const conectado = typeof status?.conectado === "boolean" ? status.conectado : Boolean(id);
+  return { conectado, mp_user_id: id ? String(id) : "" };
 };
-
-const limparCelular = (texto) => {
-  let d = onlyDigits(texto);
-  const colou55 = String(texto).trim().startsWith("+") || d.length >= 13;
-  if (colou55 && d.startsWith("55") && d.length > 11) d = d.slice(2);
-  return d.slice(0, 11);
-};
-
-const mascarar = (tipo, texto) => {
-  switch (tipo) {
-    case "CPF": return aplicarMascara(onlyDigits(texto).slice(0, 11), "###.###.###-##");
-    case "CNPJ": return aplicarMascara(onlyDigits(texto).slice(0, 14), "##.###.###/####-##");
-    case "CELULAR": {
-      const d = limparCelular(texto);
-      return aplicarMascara(d, d.length <= 10 ? "(##) ####-####" : "(##) #####-####");
-    }
-    case "EMAIL": return String(texto).replace(/\s/g, "").toLowerCase();
-    default: return String(texto).replace(/\s/g, "").toLowerCase().slice(0, 36);
-  }
-};
-
-const cpfOk = (d) => {
-  if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
-  for (const t of [9, 10]) {
-    let soma = 0;
-    for (let i = 0; i < t; i++) soma += Number(d[i]) * (t + 1 - i);
-    if (((soma * 10) % 11) % 10 !== Number(d[t])) return false;
-  }
-  return true;
-};
-
-const cnpjOk = (d) => {
-  if (!/^\d{14}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
-  const dv = (qtd) => {
-    const pesos = qtd === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-    const soma = pesos.reduce((s, p, i) => s + p * Number(d[i]), 0);
-    const r = soma % 11;
-    return r < 2 ? 0 : 11 - r;
-  };
-  return dv(12) === Number(d[12]) && dv(13) === Number(d[13]);
-};
-
-// Retorna { erro, valor } — valor é o que vai para a API.
-const validarChave = (tipo, texto) => {
-  const t = String(texto || "").trim();
-  if (!t) return { erro: "Digite sua chave Pix." };
-  switch (tipo) {
-    case "CPF": {
-      const d = onlyDigits(t);
-      return cpfOk(d) ? { valor: d } : { erro: "CPF inválido. Confira os números." };
-    }
-    case "CNPJ": {
-      const d = onlyDigits(t);
-      return cnpjOk(d) ? { valor: d } : { erro: "CNPJ inválido. Confira os números." };
-    }
-    case "CELULAR": {
-      const d = limparCelular(t);
-      const ddd = Number(d.slice(0, 2));
-      const ok = (d.length === 10 || (d.length === 11 && d[2] === "9")) && ddd >= 11;
-      return ok ? { valor: d } : { erro: "Celular inválido. Use DDD + número (ex.: 11 91234-5678)." };
-    }
-    case "EMAIL":
-      return EMAIL_RE.test(t) ? { valor: t.toLowerCase() } : { erro: "E-mail inválido." };
-    default:
-      return UUID_RE.test(t) ? { valor: t.toLowerCase() } : { erro: "Chave aleatória inválida. Ela tem 36 caracteres, com hífens." };
-  }
-};
-
-// A API devolve a chave normalizada (CPF/CNPJ só dígitos, celular "+55...", e-mail, UUID).
-const detectarTipo = (chave) => {
-  const v = String(chave || "").trim();
-  if (!v) return null;
-  if (v.includes("@")) return "EMAIL";
-  if (UUID_RE.test(v)) return "ALEATORIA";
-  if (v.startsWith("+")) return "CELULAR";
-  const d = onlyDigits(v);
-  if (d.length === 14) return "CNPJ";
-  if (d.length === 11) return "CPF";
-  if (d.length === 10) return "CELULAR";
-  return null;
-};
-
-const formatarChave = (chave, tipo = detectarTipo(chave)) => {
-  const v = String(chave || "").trim();
-  if (!v) return "";
-  switch (tipo) {
-    case "CPF": return aplicarMascara(onlyDigits(v), "###.###.###-##");
-    case "CNPJ": return aplicarMascara(onlyDigits(v), "##.###.###/####-##");
-    case "CELULAR": {
-      let d = onlyDigits(v);
-      if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
-      return aplicarMascara(d, d.length <= 10 ? "(##) ####-####" : "(##) #####-####");
-    }
-    default: return v;
-  }
-};
-
-// Versão escondida da chave (mostra só o final) — evita expor CPF para quem olha a tela na rua.
-const ocultarChave = (chave, tipo = detectarTipo(chave)) => {
-  const f = formatarChave(chave, tipo);
-  if (!f) return "";
-  switch (tipo) {
-    case "CPF": return `•••.•••.${f.slice(8)}`;
-    case "CNPJ": return `••.•••.•••/${f.slice(11)}`;
-    case "CELULAR": return `(••) •••••-${f.slice(-4)}`;
-    case "EMAIL": {
-      const [u, dom] = f.split("@");
-      return `${u.slice(0, 1)}•••@${dom}`;
-    }
-    case "ALEATORIA": return `${f.slice(0, 4)}••••-••••-••••-••••-${f.slice(-4)}`;
-    default: return `••••${f.slice(-4)}`;
-  }
-};
-
-const rotuloTipo = (tipo) => (TIPOS_PIX.find((t) => t.id === tipo) || {}).rotulo || "Chave";
 
 /* ------------------------------------------------------------------ */
 /* Status dos repasses                                                 */
@@ -224,19 +91,19 @@ const STATUS = {
   PAGO: { rotulo: "Pago", classe: "pago", grupo: "pagos" },
   PENDENTE_PAGAMENTO: {
     rotulo: "Aguardando", classe: "pendente", grupo: "abertos",
-    ajuda: "O estabelecimento vai pagar via Pix na sua chave. Quando pagar, o status muda para Pago.",
+    ajuda: "O estabelecimento vai pagar via Pix e o valor cai na sua conta Mercado Pago. Quando pagar, o status muda para Pago.",
   },
   PROCESSANDO: {
     rotulo: "Processando", classe: "processando", grupo: "abertos",
-    ajuda: "O pagamento está sendo enviado para a sua chave Pix.",
+    ajuda: "O pagamento está sendo enviado para a sua conta Mercado Pago.",
   },
   ERRO: {
     rotulo: "Erro", classe: "erro", grupo: "problemas",
     ajuda: "Não foi possível fazer este pagamento. Se continuar assim, fale com o estabelecimento.",
   },
   SEM_CHAVE_PIX: {
-    rotulo: "Sem chave Pix", classe: "erro", grupo: "problemas",
-    ajuda: "Não havia chave Pix cadastrada no fechamento. Cadastre a sua para as entregas entrarem no próximo fechamento.",
+    rotulo: "Sem conta MP", classe: "erro", grupo: "problemas",
+    ajuda: "Não havia conta Mercado Pago conectada no fechamento. Conecte a sua em Integrações para as entregas entrarem no próximo fechamento.",
   },
 };
 
@@ -286,21 +153,14 @@ const montarResumo = (r, loja) => {
 /* Componente                                                          */
 /* ------------------------------------------------------------------ */
 export default function MotoboyRepasses() {
+  const navigate = useNavigate();
   const [perfil, setPerfil] = useState(null);
-  const [chavePix, setChavePix] = useState("");
+  const [mp, setMp] = useState({ conectado: false, mp_user_id: "" });
   const [repasses, setRepasses] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [atualizando, setAtualizando] = useState(false);
   const [erro, setErro] = useState("");
   const [atualizadoEm, setAtualizadoEm] = useState(null);
-
-  // chave Pix
-  const [editando, setEditando] = useState(false);
-  const [tipoSel, setTipoSel] = useState("CPF");
-  const [rascunho, setRascunho] = useState("");
-  const [erroCampo, setErroCampo] = useState("");
-  const [salvando, setSalvando] = useState(false);
-  const [revelar, setRevelar] = useState(false);
 
   // abas e filtros
   const [aba, setAba] = useState("fechamentos");
@@ -316,7 +176,6 @@ export default function MotoboyRepasses() {
 
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
-  const pixRef = useRef(null);
   const abaRef = useRef(aba);
   const entregasPedidas = useRef(false);
 
@@ -332,10 +191,14 @@ export default function MotoboyRepasses() {
   const carregar = useCallback(async (silencioso = false) => {
     if (!silencioso) setAtualizando(true);
     try {
-      const [resPerfil, resLista] = await Promise.all([getMeuPerfilMotoboy(), getMeusRepassesMotoboy()]);
+      const [resPerfil, resLista, resMp] = await Promise.all([
+        getMeuPerfilMotoboy(),
+        getMeusRepassesMotoboy(),
+        api.get("/motoboy/integracoes/mercadopago/status").catch(() => null), // a conta MP é um extra: não pode travar a tela
+      ]);
       const d = resPerfil.data || {};
       setPerfil(d);
-      setChavePix(d.motorista?.chave_pix || "");
+      setMp(lerStatusMp(resMp?.data, d.motorista));
       // Fechamentos com erro/sem chave não aparecem: só pagos e a receber
       const lista = Array.isArray(resLista.data) ? resLista.data : [];
       setRepasses(lista.filter((r) => statusDe(r.status).grupo !== "problemas"));
@@ -471,48 +334,6 @@ export default function MotoboyRepasses() {
     return { qtd: entregasFiltradas.length, bruto, liquido };
   }, [gruposEntregas, entregasFiltradas]);
 
-  /* ---------------- ações: chave Pix ---------------- */
-  const tipoAtual = TIPOS_PIX.find((t) => t.id === tipoSel) || TIPOS_PIX[0];
-  const tipoSalvo = detectarTipo(chavePix);
-  const semPix = !String(chavePix || "").trim();
-
-  const iniciarEdicao = () => {
-    const tipo = detectarTipo(chavePix) || "CPF";
-    setTipoSel(tipo);
-    setRascunho(chavePix ? formatarChave(chavePix, tipo) : "");
-    setErroCampo("");
-    setEditando(true);
-    setTimeout(() => pixRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-  };
-
-  const trocarTipo = (id) => {
-    setTipoSel(id);
-    setRascunho("");
-    setErroCampo("");
-  };
-
-  const salvarChave = async () => {
-    const { erro: msg, valor } = validarChave(tipoSel, rascunho);
-    if (msg) {
-      setErroCampo(msg);
-      return;
-    }
-    setSalvando(true);
-    try {
-      const { data } = await atualizarChavePixMotoboy(valor, TIPO_API[tipoSel]);
-      setChavePix(data?.chave_pix || valor);
-      setEditando(false);
-      setErroCampo("");
-      mostrarToast("ok", "Chave Pix salva.");
-    } catch (e) {
-      const m = e.response?.data?.error || "Não foi possível salvar a chave Pix.";
-      setErroCampo(m);
-      mostrarToast("erro", m);
-    } finally {
-      setSalvando(false);
-    }
-  };
-
   /* ---------------- ações: fechamentos ---------------- */
   const alternarAberto = (id) => {
     setAbertos((atual) => {
@@ -572,7 +393,7 @@ export default function MotoboyRepasses() {
         <header className="mbr-head">
           <div>
             <h1>Meus repasses e Pix</h1>
-            <p className="mbr-sub">Seus pagamentos, sua chave e seus ganhos.</p>
+            <p className="mbr-sub">Seus pagamentos, sua conta Mercado Pago e seus ganhos.</p>
           </div>
           <button
             type="button"
@@ -587,13 +408,13 @@ export default function MotoboyRepasses() {
 
         {erro && <div className="mb-erro-box">{erro}</div>}
 
-        {semPix ? (
+        {!mp.conectado && (
           <div className="mbr-alert warn" role="alert">
             <FaExclamationTriangle aria-hidden="true" />
-            <span>Você ainda não cadastrou sua chave Pix. Sem ela não dá para pagar seus repasses.</span>
-            <button type="button" onClick={iniciarEdicao}>Cadastrar agora</button>
+            <span>Você ainda não conectou sua conta Mercado Pago. Sem ela não dá para pagar seus repasses.</span>
+            <button type="button" onClick={() => navigate("/motoboy-integracoes")}>Conectar agora</button>
           </div>
-        ) : null}
+        )}
 
         {/* Resumo */}
         <section className="mbr-hero" aria-label="Resumo de ganhos">
@@ -632,86 +453,32 @@ export default function MotoboyRepasses() {
           </div>
         </section>
 
-        {/* Chave Pix */}
-        <section className="mb-card mbr-pix" ref={pixRef} aria-labelledby="mbr-pix-titulo">
+        {/* Conta Mercado Pago (fixa: vem da integração) */}
+        <section className="mb-card mbr-pix" aria-labelledby="mbr-pix-titulo">
           <div className="mbr-pix-topo">
-            <span className="mbr-pix-icone"><FaKey aria-hidden="true" /></span>
+            <span className="mbr-pix-icone"><FaWallet aria-hidden="true" /></span>
             <div>
-              <h2 id="mbr-pix-titulo">Chave Pix</h2>
+              <h2 id="mbr-pix-titulo">Conta Mercado Pago</h2>
               <small>É nela que você recebe o fechamento do turno.</small>
             </div>
           </div>
 
-          {editando ? (
-            <div className="mbr-pix-form">
-              <div className="mbr-tipos" role="radiogroup" aria-label="Tipo da chave Pix">
-                {TIPOS_PIX.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={tipoSel === t.id}
-                    className={`mbr-chip ${tipoSel === t.id ? "ativo" : ""}`}
-                    onClick={() => trocarTipo(t.id)}
-                    disabled={salvando}
-                  >
-                    {t.rotulo}
-                  </button>
-                ))}
+          {mp.conectado ? (
+            <>
+              <div className="mbr-pix-valor">
+                <span className="mbr-tag">Conectada</span>
+                <span className="mbr-chave mbr-num">
+                  {mp.mp_user_id ? `Conta ${mp.mp_user_id}` : "Conta vinculada"}
+                </span>
               </div>
-
-              <input
-                className={`mb-input ${erroCampo ? "invalido" : ""}`}
-                type="text"
-                inputMode={tipoAtual.inputMode}
-                autoFocus
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={rascunho}
-                onChange={(e) => { setRascunho(mascarar(tipoSel, e.target.value)); setErroCampo(""); }}
-                onKeyDown={(e) => { if (e.key === "Enter" && !salvando) salvarChave(); }}
-                placeholder={tipoAtual.placeholder}
-                aria-label={`Chave Pix (${tipoAtual.rotulo})`}
-                aria-invalid={!!erroCampo}
-              />
-              {erroCampo
-                ? <small className="mbr-campo-erro" role="alert">{erroCampo}</small>
-                : <small className="mbr-dica">{tipoAtual.dica}</small>}
-
-              <div className="mb-linha-botoes">
-                <button type="button" className="mb-btn" onClick={() => { setEditando(false); setErroCampo(""); }} disabled={salvando}>
-                  Cancelar
-                </button>
-                <button type="button" className="mb-btn primario" onClick={salvarChave} disabled={salvando}>
-                  {salvando ? "Salvando…" : "Salvar chave"}
-                </button>
-              </div>
-            </div>
+              <small className="mbr-dica">Para trocar de conta ou desconectar, use a tela de Integrações.</small>
+            </>
           ) : (
             <>
-              {semPix ? (
-                <div className="mbr-pix-valor vazio">Nenhuma chave cadastrada</div>
-              ) : (
-                <div className="mbr-pix-valor">
-                  {tipoSalvo && <span className="mbr-tag">{rotuloTipo(tipoSalvo)}</span>}
-                  <span className="mbr-chave mbr-num">
-                    {revelar ? formatarChave(chavePix) : ocultarChave(chavePix)}
-                  </span>
-                  <button
-                    type="button"
-                    className="mbr-icon-btn"
-                    onClick={() => setRevelar((v) => !v)}
-                    aria-label={revelar ? "Esconder chave" : "Mostrar chave"}
-                    aria-pressed={revelar}
-                  >
-                    {revelar ? <FaEyeSlash /> : <FaEye />}
-                  </button>
-                </div>
-              )}
+              <div className="mbr-pix-valor vazio">Nenhuma conta Mercado Pago conectada</div>
               <div className="mb-linha-botoes">
-                <button type="button" className="mb-btn primario" onClick={iniciarEdicao}>
-                  {semPix ? "Cadastrar chave Pix" : "Alterar chave Pix"}
+                <button type="button" className="mb-btn primario" onClick={() => navigate("/motoboy-integracoes")}>
+                  Conectar Mercado Pago
                 </button>
               </div>
             </>
@@ -798,7 +565,6 @@ export default function MotoboyRepasses() {
                   const idDet = `mbr-det-${r.id_repasse}`;
                   const bruto = Number(r.valor_bruto || 0);
                   const pctReal = bruto > 0 ? (Number(r.valor_desconto || 0) / bruto) * 100 : 0;
-                  const chaveRep = r.chave_pix ? ocultarChave(r.chave_pix) : "";
                   return (
                     <li key={r.id_repasse} className={`mbr-rep ${st.grupo} ${aberto ? "aberto" : ""}`}>
                       <button
@@ -825,7 +591,7 @@ export default function MotoboyRepasses() {
                         <div className="mbr-rep-aviso erro">
                           <span>{r.erro_mensagem && r.status === "ERRO" ? r.erro_mensagem : st.ajuda}</span>
                           {r.status === "SEM_CHAVE_PIX" && (
-                            <button type="button" onClick={iniciarEdicao}>Cadastrar chave</button>
+                            <button type="button" onClick={() => navigate("/motoboy-integracoes")}>Conectar conta</button>
                           )}
                         </div>
                       )}
@@ -854,7 +620,6 @@ export default function MotoboyRepasses() {
                             <div><dt>Fechamento</dt><dd>#{r.id_repasse}</dd></div>
                             <div><dt>Turno</dt><dd>{dataBR(diaDoRepasse(r))}</dd></div>
                             {r.criado_em && <div><dt>Gerado em</dt><dd>{dataHoraBR(r.criado_em)}</dd></div>}
-                            {chaveRep && <div><dt>Chave usada</dt><dd>{chaveRep}</dd></div>}
                             {r.pago_em && <div><dt>Pago em</dt><dd>{dataHoraBR(r.pago_em)}</dd></div>}
                           </dl>
 

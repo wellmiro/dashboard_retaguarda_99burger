@@ -15,6 +15,7 @@ import Integracoes from "./components/integracoes/Integracoes";
 import ConfigRotasMotoboy from "./components/motoboy/ConfigRotasMotoboy";
 import MotoboyHome from "./components/motoboy/MotoboyHome";
 import MotoboyRepasses from "./components/motoboy/MotoboyRepasses";
+import MotoboyIntegracoes from "./components/motoboy/MotoboyIntegracoes";
 import MotoboyEntregasMapa from "./components/motoboy/MotoboyEntregasMapa";
 import PagarMotoboy from "./components/motoboy/PagarMotoboy";
 import "./App.css";
@@ -59,6 +60,7 @@ function App() {
                         <Route path="/motoboy-inicio" element={<MotoboyHome />} />
                         <Route path="/motoboy-entregas" element={<MotoboyEntregasMapa />} />
                         <Route path="/motoboy-repasses" element={<MotoboyRepasses />} />
+                        <Route path="/motoboy-integracoes" element={<MotoboyIntegracoes />} />
                         <Route path="/configurar-rotas" element={<ConfigRotasMotoboy />} />
                         <Route path="*" element={<Navigate to="/motoboy-inicio" />} />
                       </>

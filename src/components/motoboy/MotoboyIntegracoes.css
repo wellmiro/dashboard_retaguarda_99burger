@@ -1,0 +1,67 @@
+/* src/components/motoboy/MotoboyIntegracoes.css
+   Estilos da tela "Integrações" do motoboy. Tudo prefixado com mbi-.
+   Usa as variáveis --mb-* da .mb-page (Motoboy.css). Importe DEPOIS do Motoboy.css. */
+
+.mbi { padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+.mbi .mb-wrap { gap: 16px; }
+.mbi button { font-family: inherit; }
+.mbi button:focus-visible { outline: 3px solid var(--mb-blue); outline-offset: 2px; }
+.mbi-num { font-variant-numeric: tabular-nums; }
+
+.mbi-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mbi-head h1 { font-size: 1.4rem; font-weight: 700; line-height: 1.2; }
+.mbi-sub { margin-top: 4px !important; color: var(--mb-mut); font-size: .88rem; }
+.mbi-icon-btn {
+  flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: 12px; border: 1px solid var(--mb-line); background: var(--mb-card);
+  color: var(--mb-txt); cursor: pointer; font-size: 1rem;
+}
+.mbi-icon-btn:disabled { opacity: .6; cursor: progress; }
+.mbi-icon-btn.girando svg { animation: mb-gira .8s linear infinite; }
+
+.mbi-card { display: flex; flex-direction: column; gap: 14px; }
+.mbi-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mbi-icone {
+  width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(56,189,248,.14); color: var(--mb-blue);
+}
+.mbi-topo-texto { flex: 1 1 180px; min-width: 0; }
+.mbi-topo-texto h2 { font-size: 1.05rem; }
+.mbi-topo-texto small { color: var(--mb-mut); display: block; margin-top: 2px; font-size: .8rem; }
+
+.mbi-status {
+  flex-shrink: 0; padding: 4px 11px; border-radius: 999px; font-size: .78rem; font-weight: 700;
+}
+.mbi-status.on { color: var(--mb-em-fraco); background: rgba(16,185,129,.14); border: 1px solid rgba(16,185,129,.45); }
+.mbi-status.off { color: var(--mb-mut); background: var(--mb-card-2); border: 1px solid var(--mb-line); }
+
+.mbi-texto { color: #c3cee2; font-size: .92rem; line-height: 1.45; margin: 0; }
+
+.mbi-dados { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mbi-dados > div { background: var(--mb-card-2); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.mbi-dados dt { color: var(--mb-mut); font-size: .76rem; }
+.mbi-dados dd { margin: 3px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+
+.mbi-ok { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--mb-em-fraco); font-size: .88rem; }
+
+.mbi-conectar { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; }
+
+.mbi-perigo { background: var(--mb-red, #ef4444) !important; border-color: var(--mb-red, #ef4444) !important; color: #fff !important; }
+.mbi-perigo-borda { border-color: rgba(239,68,68,.5) !important; color: #fca5a5 !important; background: transparent !important; }
+
+.mbi-confirma {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px;
+  background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.4);
+}
+.mbi-confirma p { margin: 0; color: #fca5a5; font-size: .88rem; line-height: 1.4; }
+
+.mbi-skel {
+  height: 76px; border-radius: 16px;
+  background: linear-gradient(90deg, var(--mb-card) 25%, var(--mb-card-2) 50%, var(--mb-card) 75%);
+  background-size: 200% 100%; animation: mbi-brilho 1.3s linear infinite;
+}
+.mbi-skel.alto { height: 190px; }
+@keyframes mbi-brilho { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+@media (max-width: 380px) { .mbi-dados { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .mbi-icon-btn.girando svg, .mbi-skel { animation: none; } }

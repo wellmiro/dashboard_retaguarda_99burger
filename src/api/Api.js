@@ -78,15 +78,18 @@ export const getHorariosEstabelecimento = () => api.get("/dashboard/estabelecime
 export const salvarHorariosEstabelecimento = (horarios) => api.put("/dashboard/estabelecimento/horarios", { horarios });
 
 // --- REPASSE AO MOTOBOY (PAGAMENTO 100% AUTOMÁTICO: cobrança Pix do Mercado Pago + webhook) ---
-// Repasses aguardando pagamento, cada um com o QR Code / Copia e Cola da cobrança oficial do Mercado Pago.
-export const getRepassesPendentes = () => api.get("/motoboys/repasses-pendentes");
-// Polling da tela (a cada 3 s): { status, pagamento_confirmado, repasse_concluido, mp_payment_id, expirado, ... }
+// Todos os repasses PENDENTE_PAGAMENTO da loja (um por motoboy/turno), cada um com o QR Code / Copia e Cola
+// da cobrança oficial do Mercado Pago. A tela lista todos e o dono escolhe qual pagar.
+// params (opcional): { id_motorista } caso o servidor aceite filtrar.
+export const getRepassesPendentes = (params = {}) => api.get("/motoboys/repasses-pendentes", { params });
+// Polling do repasse ABERTO na tela (a cada 3 s): { status, pagamento_confirmado, repasse_concluido, mp_payment_id, expirado, ... }
 export const getStatusRepasseMotoboy = (id) => api.get(`/motoboys/repasses/${id}/status`);
 // Aceita filtros: { mes: "2026-12" } ou { data_inicio, data_fim }, { id_motorista }, { limite }
 export const getRepassesPagos = (params = {}) => api.get("/motoboys/repasses-pagos", { params });
 // Situação da chave Pix de cada motoboy + entregas ainda sem repasse (alerta do módulo financeiro)
 export const getMotoboysPixStatus = () => api.get("/motoboys/pix-status");
-// Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário) e a cobrança Pix dele
+// Gera o repasse do turno na hora (loja do usuário logado; ignora janela de horário) e a cobrança Pix dele.
+// Usado pelo botão "Gerar repasse do turno" quando há entregas abertas sem repasse.
 export const processarRepassesAgora = () => api.post("/motoboys/processar-repasses", {});
 // Loja fechada + turno sem pedido aberto + pagamento pendente? (mesma checagem do botão do PDV Delphi)
 export const getBotaoPagamentoMotoboy = () => api.get("/motoboys/botao-pagamento");
