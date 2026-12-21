@@ -113,6 +113,8 @@ export default function MotoboyHome() {
     setDados((d) => ({ ...d, motorista: { ...d.motorista, status_trabalho: novo } }));
     try {
       const { data } = await alterarStatusMotoboy(novo);
+      // Recarrega na hora para mostrar os pedidos que acabou de assumir.
+      if (novo === "online") await carregar(true);
       if (data?.aviso) mostrarToast("aviso", data.aviso);
       else mostrarToast("ok", novo === "online" ? "Você está online." : "Você ficou offline.");
     } catch (e) {
