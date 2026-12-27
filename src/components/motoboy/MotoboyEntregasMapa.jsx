@@ -12,6 +12,7 @@ import {
   getRotaMapaMotoboy,
 } from "../../api/Motoboy";
 import FinalizarEntrega from "./FinalizarEntrega";
+import { porOrdemDeEntrada } from "./ordenarEntregas";
 import "./Motoboy.css";
 import "./MotoboyMapa.css";
 
@@ -161,7 +162,7 @@ export default function MotoboyEntregasMapa() {
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const [modoMapa, setModoMapa] = useState("satelite");
-  const [rotaSelId, setRotaSelId] = useState(null);
+  const [rotaSelId, setRotaSelId] = useState("pedidos");
   const [mapaPronto, setMapaPronto] = useState(false);
   const [minhaPos, setMinhaPos] = useState(null);
   const [localizando, setLocalizando] = useState(false);
@@ -176,6 +177,7 @@ export default function MotoboyEntregasMapa() {
   const watchRef = useRef(null);
   const primeiraPosRef = useRef(false);
   const avisoTimer = useRef(null);
+  const pedidoCargaRef = useRef(0);      // ignora respostas antigas que chegam atrasadas
 
   const mostrarAviso = useCallback((texto) => {
     clearTimeout(avisoTimer.current);
@@ -195,11 +197,13 @@ export default function MotoboyEntregasMapa() {
   /* ---------------- dados ---------------- */
   const carregar = useCallback(async (silencioso = false) => {
     if (!silencioso) setAtualizando(true);
+    const carga = ++pedidoCargaRef.current;
     try {
       const [resEntregas, resRota] = await Promise.all([
         getMinhasEntregasMotoboy("turno"),
         getRotaMapaMotoboy(),
       ]);
+      if (carga !== pedidoCargaRef.current) return;
       const lista = resEntregas?.data?.entregas || (Array.isArray(resEntregas?.data) ? resEntregas.data : []);
       // só troca o estado se mudou: evita redesenhar o mapa (e fechar popup) a cada atualização automática
       setEntregas((prev) => (mesmoConteudo(prev, lista) ? prev : lista));
@@ -223,6 +227,13 @@ export default function MotoboyEntregasMapa() {
       clearTimeout(avisoTimer.current);
     };
   }, [carregar]);
+
+  // tira o pedido da fila e do mapa na hora, sem esperar o servidor recalcular a rota
+  const aoFinalizar = (id) => {
+    setEntregas((prev) => prev.map((e) => (e.id_pedido === id ? { ...e, status: "F" } : e)));
+    setRota((prev) => prev && { ...prev, pins: (prev.pins || []).filter((p) => p.id_pedido !== id) });
+    carregar();
+  };
 
   /* ---------------- valores derivados ---------------- */
   const loja = useMemo(() => {
@@ -478,14 +489,9 @@ export default function MotoboyEntregasMapa() {
   const listaPorAba = useMemo(() => {
     const ativos = entregas.filter((e) => !["F", "C"].includes(e.status));
     const finalizadas = entregas.filter((e) => ["F", "C"].includes(e.status));
-    if (aba !== "andamento") return finalizadas;
-    // entregas em andamento na mesma ordem da rota escolhida
-    return [...ativos].sort((a, b) => {
-      const pa = paradaPorPedido.get(a.id_pedido) ?? Infinity;
-      const pb = paradaPorPedido.get(b.id_pedido) ?? Infinity;
-      return pa - pb;
-    });
-  }, [entregas, aba, paradaPorPedido]);
+    // sempre por ordem de entrada, com ou sem pino no mapa
+    return (aba === "andamento" ? ativos : finalizadas).sort(porOrdemDeEntrada);
+  }, [entregas, aba]);
 
   const totalAba = useMemo(
     () => listaPorAba.reduce((acc, e) => acc + Number(e.vl_entrega || 0), 0),
@@ -719,7 +725,7 @@ export default function MotoboyEntregasMapa() {
                   </div>
 
                   {!finalizada && (
-                    <FinalizarEntrega pedido={e} onFinalizado={() => carregar()} />
+                    <FinalizarEntrega pedido={e} onFinalizado={() => aoFinalizar(e.id_pedido)} />
                   )}
                 </li>
               );

@@ -6,6 +6,7 @@ import { getMeuPerfilMotoboy, alterarStatusMotoboy } from "../../api/Motoboy";
 import api from "../../api/Api";
 import useRastreioMotoboy from "./useRastreioMotoboy";
 import FinalizarEntrega from "./FinalizarEntrega";
+import { porOrdemDeEntrada } from "./ordenarEntregas";
 import "./Motoboy.css";
 
 const brl = (v) =>
@@ -60,6 +61,7 @@ export default function MotoboyHome() {
   const [erro, setErro] = useState("");
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
+  const pedidoCargaRef = useRef(0); // ignora respostas antigas que chegam atrasadas
 
   const onlineAtual = dados?.motorista?.status_trabalho === "online";
   const temEntregaEmAndamento = (dados?.entregas || []).some((e) => e.status === "E");
@@ -81,8 +83,10 @@ export default function MotoboyHome() {
 
   const carregar = useCallback(async (silencioso = false) => {
     if (!silencioso) setAtualizando(true);
+    const carga = ++pedidoCargaRef.current;
     try {
       const { data } = await getMeuPerfilMotoboy();
+      if (carga !== pedidoCargaRef.current) return;
       setDados(data);
       setErro("");
     } catch (e) {
@@ -148,6 +152,7 @@ export default function MotoboyHome() {
   const online = motorista.status_trabalho === "online";
   const semPix = !String(motorista.chave_pix || "").trim();
   const moto = [motorista.modelo_moto, motorista.placa].filter(Boolean);
+  const fila = [...entregas].sort(porOrdemDeEntrada);
 
   return (
     <div className="mb-page">
@@ -231,7 +236,7 @@ export default function MotoboyHome() {
           </div>
         ) : (
           <ul className="mb-lista">
-            {entregas.map((e) => {
+            {fila.map((e) => {
               const finalizada = e.status === "F";
               const zap = linkWhats(e.fone_cliente);
               const coords = coordsDoPedido(e);
@@ -289,6 +294,10 @@ export default function MotoboyHome() {
                     <FinalizarEntrega
                       pedido={e}
                       onFinalizado={async () => {
+                        setDados((d) => ({
+                          ...d,
+                          entregas: d.entregas.map((x) => (x.id_pedido === e.id_pedido ? { ...x, status: "F" } : x)),
+                        }));
                         mostrarToast("ok", `Pedido #${e.id_pedido} finalizado.`);
                         await carregar();
                       }}
