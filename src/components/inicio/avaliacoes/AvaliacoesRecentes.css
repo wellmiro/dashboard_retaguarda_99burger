@@ -1,0 +1,17 @@
+.aval-box { background:#fff; border-radius:14px; box-shadow:0 2px 10px rgba(0,0,0,.08); padding:16px; margin-top:20px; text-transform:none; }
+.aval-topo { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
+.aval-topo h3 { margin:0; font-size:.95rem; color:#2563eb; }
+.aval-resumo { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:13px; color:#475569; }
+.aval-resumo strong { font-size:20px; color:#111827; }
+.aval-alerta { background:#fee2e2; color:#991b1b; font-weight:700; padding:4px 10px; border-radius:999px; }
+.aval-lista { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.aval-item { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border:1px solid #e5e7eb; border-left:4px solid #22c55e; border-radius:8px; }
+.aval-item.ruim { background:#fff5f5; border-color:#fecaca; border-left-color:#dc2626; }
+.aval-info { flex:1 1 260px; min-width:0; }
+.aval-linha { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; }
+.aval-estrelas { color:#d97706; letter-spacing:1px; }
+.aval-item p { margin:4px 0; font-size:14px; color:#1f2937; overflow-wrap:anywhere; }
+.aval-item small { color:#64748b; font-size:12px; }
+.aval-zap { background:#15803d; color:#fff; text-decoration:none; font-size:12px; font-weight:700; padding:8px 12px; border-radius:8px; }
+.aval-mais { margin-top:10px; background:none; border:0; color:#2563eb; cursor:pointer; font-weight:600; }
+.aval-vazio { margin:0; color:#64748b; font-size:13px; }

@@ -6,6 +6,7 @@ import PedidosRecentes from "./pedidos/PedidosRecentes";
 import RankingProdutos from "./rankingprodutos/RankingProdutos";
 import { getEstabelecimentoDashboard } from "../../api/Api"; // Importa a nova rota
 import { getPedidos } from "../../api/Pedidos";
+import AvaliacoesRecentes from "./avaliacoes/AvaliacoesRecentes";
 import "./Styles.css";
 
 function Inicio() {
@@ -148,6 +149,8 @@ function Inicio() {
             dataEspecifica={dataEspecifica}
             pedidosIniciais={pedidos}
           />
+
+          <AvaliacoesRecentes />
         </>
       )}
     </div>

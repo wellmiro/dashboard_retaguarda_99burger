@@ -21,6 +21,22 @@ ChartJS.register(
   ChartDataLabels
 );
 
+// Junta as variações gravadas no banco ("dinheiro", "PIX (Loja)", "Cartão (credito)"...)
+// só na exibição: o valor salvo no pedido não muda.
+const FORMAS = {
+  pix: { nome: "Pix", cor: "#0f9f8f" },
+  dinheiro: { nome: "Dinheiro", cor: "#2e9e44" },
+  credito: { nome: "Cartão de crédito", cor: "#2563eb" },
+  debito: { nome: "Cartão de débito", cor: "#7c3aed" },
+  boleto: { nome: "Boleto (a receber)", cor: "#e59f00" },
+  outros: { nome: "Não informado / outros", cor: "#8a8f98" },
+};
+
+const chaveForma = (forma) => {
+  const f = String(forma || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return ["pix", "dinheiro", "debito", "credito", "boleto"].find((k) => f.includes(k)) || "outros";
+};
+
 function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03:50", dataEspecifica, pedidosIniciais = [] }) {
   const [barData, setBarData] = useState({
     labels: ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"],
@@ -77,7 +93,7 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
   }, [horaFechamento]);
 
   useEffect(() => {
-        const pedidos = pedidosIniciais;
+        const pedidos = pedidosIniciais.filter((p) => p.status !== "C");
         
         const faturamentoPorDiaNegocio = {};
         
@@ -114,44 +130,46 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
           }],
         });
 
-        const targetDate = new Date();
-        if (filtro === "ontem") targetDate.setDate(targetDate.getDate() - 1);
+        // Mesmo intervalo de turno da lista de Pedidos Recentes
+        const inicio = new Date();
+        if (filtro === "ontem") inicio.setDate(inicio.getDate() - 1);
         if (filtro === "data_especifica" && dataEspecifica) {
           const [a, m, d] = dataEspecifica.split("-").map(Number);
-          targetDate.setFullYear(a, m - 1, d);
+          inicio.setFullYear(a, m - 1, d);
         }
-        const targetChave = targetDate.toDateString();
+        const fim = new Date(inicio);
+        const [hA, mA] = horaAbertura.split(":").map(Number);
+        const [hF, mF] = horaFechamento.split(":").map(Number);
+        inicio.setHours(hA, mA, 0, 0);
+        fim.setHours(hF, mF, 59, 999);
+        if (fim <= inicio) fim.setDate(fim.getDate() + 1);
 
-        const formasMap = new Map();
+        const totais = {};
         pedidos.forEach((p) => {
-          const dtOriginal = parseDataBR(p.dt_pedido || p.data_pedido);
-          if (!dtOriginal) return;
-
-          if (getDataDeNegocio(dtOriginal) === targetChave) {
-            const forma = p.forma_pagamento || "Não Informado";
-            const valor = parseFloat(String(p.vl_total || 0).replace(",", "."));
-            formasMap.set(forma, (formasMap.get(forma) || 0) + valor);
-          }
+          const dt = parseDataBR(p.dt_pedido || p.data_pedido);
+          if (!dt || dt < inicio || dt > fim) return;
+          const chave = chaveForma(p.forma_pagamento);
+          const valor = parseFloat(String(p.vl_total || 0).replace(",", "."));
+          totais[chave] = (totais[chave] || 0) + valor;
         });
 
-        const labels = Array.from(formasMap.keys());
-        const dataPizza = Array.from(formasMap.values());
-        const colors = ["#007BFF", "#28a745", "#ffc107", "#dc3545", "#6f42c1", "#888"];
+        const chaves = Object.keys(totais).sort((a, b) => totais[b] - totais[a]);
+        const labels = chaves.map((k) => FORMAS[k].nome);
 
         setFormasData({
           labels,
           datasets: [{
-            data: dataPizza,
-            backgroundColor: colors.slice(0, labels.length),
+            data: chaves.map((k) => totais[k]),
+            backgroundColor: chaves.map((k) => FORMAS[k].cor),
             borderWidth: 2,
             borderColor: "#ffffff"
           }],
         });
 
         const valoresObj = {};
-        labels.forEach((lbl, i) => (valoresObj[lbl] = dataPizza[i]));
+        chaves.forEach((k) => (valoresObj[FORMAS[k].nome] = totais[k]));
         setFormasValores(valoresObj);
-  }, [filtro, dataEspecifica, pedidosIniciais, getDataDeNegocio]);
+  }, [filtro, horaAbertura, horaFechamento, dataEspecifica, pedidosIniciais, getDataDeNegocio]);
 
   const formatValue = (value) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -179,7 +197,7 @@ function Grafico({ filtro = "hoje", horaAbertura = "08:00", horaFechamento = "03
     responsive: true,
     maintainAspectRatio: true,
     plugins: {
-      legend: { position: "top", labels: { boxWidth: 12, padding: 15, font: { size: 11 } } },
+      legend: { display: false },
       datalabels: { display: false }
     },
     cutout: "65%"
