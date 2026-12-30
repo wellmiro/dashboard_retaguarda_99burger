@@ -32,9 +32,9 @@ export const getMinhasEntregasMotoboy = (filtro = "turno") =>
   api.get("/motoboy/minhas-entregas", { params: { filtro } });
 export const getRotaMapaMotoboy = () => api.get("/motoboy/rota-mapa");
 
-// Motoboy dá baixa na própria entrega
-export const finalizarEntregaMotoboy = (id_pedido) =>
-  api.patch(`/motoboy/entregas/${id_pedido}/finalizar`);
+// Motoboy dá baixa na própria entrega (payload opcional salva o local do cliente)
+export const finalizarEntregaMotoboy = (id_pedido, payload = {}) =>
+  api.patch(`/motoboy/entregas/${id_pedido}/finalizar`, payload);
 
 export default {
   getConfigMotoboy,
